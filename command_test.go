@@ -2672,6 +2672,75 @@ func TestSetContextPreRunOverwrite(t *testing.T) {
 	}
 }
 
+func TestWhitespaceAfterDashIsPositionalArgument(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		arg  string
+	}{
+		{"short dash", "- http"},
+		{"long dash", "-- http"},
+		{"tab", "-\thttp"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotArgs []string
+			child := &Command{
+				Use: "child",
+				Run: func(_ *Command, args []string) { gotArgs = args },
+			}
+			root := &Command{Use: "root"}
+			root.AddCommand(child)
+
+			_, output, err := executeCommandC(root, "child", tc.arg)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if output != "" {
+				t.Errorf("unexpected output: %q", output)
+			}
+			if !reflect.DeepEqual(gotArgs, []string{tc.arg}) {
+				t.Errorf("expected args %q, got %q", []string{tc.arg}, gotArgs)
+			}
+		})
+	}
+}
+
+func TestWhitespaceAfterDashWithOtherFlags(t *testing.T) {
+	var gotArgs []string
+	var gotName string
+	child := &Command{
+		Use: "child",
+		Run: func(_ *Command, args []string) { gotArgs = args },
+	}
+	child.Flags().StringVar(&gotName, "name", "", "name flag")
+	root := &Command{Use: "root"}
+	root.AddCommand(child)
+
+	if _, _, err := executeCommandC(root, "child", "- http", "--name=value", "tail"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if want := []string{"- http", "tail"}; !reflect.DeepEqual(gotArgs, want) {
+		t.Errorf("expected args %q, got %q", want, gotArgs)
+	}
+	if gotName != "value" {
+		t.Errorf("expected name %q, got %q", "value", gotName)
+	}
+}
+
+func TestWhitespaceAfterDashAsFlagValue(t *testing.T) {
+	var gotName string
+	child := &Command{Use: "child", Run: emptyRun}
+	child.Flags().StringVar(&gotName, "name", "", "name flag")
+	root := &Command{Use: "root"}
+	root.AddCommand(child)
+
+	if _, _, err := executeCommandC(root, "child", "--name", "- http"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gotName != "- http" {
+		t.Errorf("expected name %q, got %q", "- http", gotName)
+	}
+}
+
 func TestSetContextPersistentPreRun(t *testing.T) {
 	type key struct{}
 	val := "barbar"
