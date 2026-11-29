@@ -26,6 +26,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	flag "github.com/spf13/pflag"
 )
@@ -750,6 +752,65 @@ Loop:
 func isFlagArg(arg string) bool {
 	return ((len(arg) >= 3 && arg[0:2] == "--") ||
 		(len(arg) >= 2 && arg[0] == '-' && arg[1] != '-'))
+}
+
+// isWhitespaceFlagArg reports whether arg starts with one or two dashes
+// followed by whitespace. Such an argument cannot be a valid flag, so it must
+// be passed through to the command as a positional argument instead of being
+// handed to pflag, which would otherwise try to parse the character after the
+// whitespace as a shorthand flag.
+func isWhitespaceFlagArg(arg string) bool {
+	if len(arg) < 2 || arg[0] != '-' {
+		return false
+	}
+	rest := arg[1:]
+	if strings.HasPrefix(rest, "-") {
+		rest = rest[1:]
+	}
+	if rest == "" {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(rest)
+	return unicode.IsSpace(r)
+}
+
+// shieldWhitespaceFlagArgs replaces arguments that start with a dash followed
+// by whitespace with placeholders so pflag treats them as positional
+// arguments. The returned map can be used to restore the original arguments.
+func shieldWhitespaceFlagArgs(args []string) ([]string, map[string]string) {
+	var shielded []string
+	var originals map[string]string
+	for i, arg := range args {
+		if isWhitespaceFlagArg(arg) {
+			if originals == nil {
+				originals = make(map[string]string)
+			}
+			placeholder := fmt.Sprintf("\x00cobra-positional-%d\x00", i)
+			originals[placeholder] = arg
+			shielded = append(shielded, placeholder)
+			continue
+		}
+		shielded = append(shielded, arg)
+	}
+	return shielded, originals
+}
+
+// restoreShieldedArgs puts the original arguments back after flag parsing.
+func restoreShieldedArgs(fs *flag.FlagSet, originals map[string]string) {
+	args := fs.Args()
+	for i, arg := range args {
+		if original, ok := originals[arg]; ok {
+			args[i] = original
+		}
+	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Value.Type() != "string" {
+			return
+		}
+		if original, ok := originals[f.Value.String()]; ok {
+			_ = fs.Set(f.Name, original)
+		}
+	})
 }
 
 // Find the target command given the args and command tree
@@ -1879,7 +1940,11 @@ func (c *Command) ParseFlags(args []string) error {
 	// do it here after merging all flags and just before parse
 	c.Flags().ParseErrorsAllowlist = flag.ParseErrorsAllowlist(c.FParseErrWhitelist)
 
-	err := c.Flags().Parse(args)
+	shielded, originals := shieldWhitespaceFlagArgs(args)
+	err := c.Flags().Parse(shielded)
+	if len(originals) > 0 {
+		restoreShieldedArgs(c.Flags(), originals)
+	}
 	// Print warnings if they occurred (e.g. deprecated flag messages).
 	if c.flagErrorBuf.Len()-beforeErrorBufLen > 0 && err == nil {
 		c.Print(c.flagErrorBuf.String())
