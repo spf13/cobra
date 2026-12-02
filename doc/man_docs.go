@@ -111,7 +111,11 @@ func GenMan(cmd *cobra.Command, header *GenManHeader, w io.Writer) error {
 	}
 
 	b := genMan(cmd, header)
-	_, err := w.Write(md2man.Render(b))
+	out := md2man.Render(b)
+	n, err := w.Write(out)
+	if err == nil && n < len(out) {
+		err = io.ErrShortWrite
+	}
 	return err
 }
 
