@@ -18,7 +18,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -4125,5 +4127,39 @@ func TestCompletionDoesNotMutateOsArgs(t *testing.T) {
 	}
 	if os.Args[2] != "x" {
 		t.Errorf("os.Args[2] was mutated: expected %q, got %q", "x", os.Args[2])
+	}
+}
+
+func TestCompErrorPrefix(t *testing.T) {
+	logFile := filepath.Join(t.TempDir(), "comp.log")
+	t.Setenv("BASH_COMP_DEBUG_FILE", logFile)
+
+	oldStderr := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+
+	CompErrorln("some error")
+	CompDebugln("some debug", false)
+
+	w.Close()
+	os.Stderr = oldStderr
+
+	stderr, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if expected := "[Error] some error\n"; string(stderr) != expected {
+		t.Errorf("expected stderr %q, got %q", expected, stderr)
+	}
+
+	logContent, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if expected := "[Error] some error\n[Debug] some debug\n"; string(logContent) != expected {
+		t.Errorf("expected log %q, got %q", expected, logContent)
 	}
 }
