@@ -40,8 +40,9 @@ func TestBashCompletionV2WithSudo(t *testing.T) {
 	output := buf.String()
 
 	// The generated script must detect a sudo invocation and re-run the
-	// completion request under sudo, while keeping the normal path.
+	// completion request under sudo -n so it stays non-interactive, while
+	// keeping the normal path.
 	check(t, output, "declare -F _complete_as_root >/dev/null && _complete_as_root")
-	check(t, output, `eval "sudo ${requestComp}"`)
+	check(t, output, `eval "sudo -n ${requestComp}"`)
 	check(t, output, `eval "${requestComp}"`)
 }

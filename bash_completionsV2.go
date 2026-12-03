@@ -81,13 +81,13 @@ __%[1]s_get_completion_results() {
 
     # When completion runs for a command invoked through sudo, the
     # bash-completion sudo helper sets root_command and shifts words so that
-    # words[0] is the target command.  Re-run the request under sudo so the
-    # program can return completions for the elevated invocation.  Guard the
-    # call because _complete_as_root comes from the bash-completion package,
-    # which may not be installed.
+    # words[0] is the target command.  Re-run the request under sudo -n so
+    # completion stays non-interactive when credentials are not cached.  Guard
+    # the call because _complete_as_root comes from the bash-completion
+    # package, which may not be installed.
     if declare -F _complete_as_root >/dev/null && _complete_as_root; then
-        __%[1]s_debug "Calling sudo ${requestComp}"
-        out=$(eval "sudo ${requestComp}" 2>/dev/null)
+        __%[1]s_debug "Calling sudo -n ${requestComp}"
+        out=$(eval "sudo -n ${requestComp}" 2>/dev/null)
     else
         __%[1]s_debug "Calling ${requestComp}"
         out=$(eval "${requestComp}" 2>/dev/null)
