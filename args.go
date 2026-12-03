@@ -22,12 +22,11 @@ import (
 type PositionalArgs func(cmd *Command, args []string) error
 
 // legacyArgs validation has the following behaviour:
-// - root commands with no subcommands can take arbitrary arguments
+// - root commands with no subcommands other than an opt-in help command can take arbitrary arguments
 // - root commands with subcommands will do subcommand validity checking
 // - subcommands will always accept arbitrary arguments
 func legacyArgs(cmd *Command, args []string) error {
-	// no subcommand, always take args
-	if !cmd.HasSubCommands() {
+	if !cmd.HasSubCommands() || cmd.hasOnlyStandaloneHelp(nil) {
 		return nil
 	}
 
