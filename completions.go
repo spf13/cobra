@@ -948,13 +948,11 @@ func findFlag(cmd *Command, name string) *pflag.Flag {
 	return cmd.Flag(name)
 }
 
-// CompDebug prints the specified string to the same file as where the
-// completion script prints its logs.
+// compLog writes msg to the file set in BASH_COMP_DEBUG_FILE, if any,
+// and to stderr if printToStdErr is true.
 // Note that completion printouts should never be on stdout as they would
 // be wrongly interpreted as actual completion choices by the completion script.
-func CompDebug(msg string, printToStdErr bool) {
-	msg = fmt.Sprintf("[Debug] %s", msg)
-
+func compLog(msg string, printToStdErr bool) {
 	// Such logs are only printed when the user has set the environment
 	// variable BASH_COMP_DEBUG_FILE to the path of some file to be used.
 	if path := os.Getenv("BASH_COMP_DEBUG_FILE"); path != "" {
@@ -973,6 +971,14 @@ func CompDebug(msg string, printToStdErr bool) {
 	}
 }
 
+// CompDebug prints the specified string to the same file as where the
+// completion script prints its logs.
+// Note that completion printouts should never be on stdout as they would
+// be wrongly interpreted as actual completion choices by the completion script.
+func CompDebug(msg string, printToStdErr bool) {
+	compLog(fmt.Sprintf("[Debug] %s", msg), printToStdErr)
+}
+
 // CompDebugln prints the specified string with a newline at the end
 // to the same file as where the completion script prints its logs.
 // Such logs are only printed when the user has set the environment
@@ -983,8 +989,7 @@ func CompDebugln(msg string, printToStdErr bool) {
 
 // CompError prints the specified completion message to stderr.
 func CompError(msg string) {
-	msg = fmt.Sprintf("[Error] %s", msg)
-	CompDebug(msg, true)
+	compLog(fmt.Sprintf("[Error] %s", msg), true)
 }
 
 // CompErrorln prints the specified completion message to stderr with a newline at the end.
