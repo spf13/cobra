@@ -3734,6 +3734,126 @@ func TestGetFlagCompletion(t *testing.T) {
 	}
 }
 
+func TestRegisterNonFileFlagCompletionFuncs(t *testing.T) {
+	root := &Command{Use: "root", Run: emptyRun}
+	root.Flags().Bool("boolroot", false, "")
+	root.PersistentFlags().Bool("persistentbool", false, "")
+	root.Flags().Int("introot", 0, "")
+	root.PersistentFlags().Duration("persistentduration", 0, "")
+	root.Flags().String("stringroot", "", "")
+	root.Flags().StringSlice("sliceroot", nil, "")
+	root.Flags().StringArray("arrayroot", nil, "")
+	root.Flags().Bool("custombool", false, "")
+	assertNoErr(t, root.RegisterFlagCompletionFunc("custombool", FixedCompletions([]Completion{"custom"}, ShellCompDirectiveDefault)))
+	root.Flags().Int("customint", 0, "")
+	assertNoErr(t, root.RegisterFlagCompletionFunc("customint", FixedCompletions([]Completion{"custom"}, ShellCompDirectiveDefault)))
+
+	child := &Command{Use: "child", Run: emptyRun}
+	child.Flags().Bool("boolchild", false, "")
+	child.Flags().Float64("floatchild", 0, "")
+	grandchild := &Command{Use: "grandchild", Run: emptyRun}
+	grandchild.Flags().Bool("boolgrandchild", false, "")
+	grandchild.Flags().IntSlice("intslicegrandchild", nil, "")
+	child.AddCommand(grandchild)
+	root.AddCommand(child)
+
+	RegisterNonFileFlagCompletionFuncs(root)
+
+	testcases := []struct {
+		desc      string
+		cmd       *Command
+		flagName  string
+		exists    bool
+		comps     []string
+		directive ShellCompDirective
+	}{
+		{desc: "root bool flag", cmd: root, flagName: "boolroot", exists: true, comps: []string{"true", "false"}, directive: ShellCompDirectiveNoFileComp},
+		{desc: "root persistent bool flag", cmd: root, flagName: "persistentbool", exists: true, comps: []string{"true", "false"}, directive: ShellCompDirectiveNoFileComp},
+		{desc: "child bool flag", cmd: child, flagName: "boolchild", exists: true, comps: []string{"true", "false"}, directive: ShellCompDirectiveNoFileComp},
+		{desc: "grandchild bool flag", cmd: grandchild, flagName: "boolgrandchild", exists: true, comps: []string{"true", "false"}, directive: ShellCompDirectiveNoFileComp},
+		{desc: "inherited persistent bool flag", cmd: child, flagName: "persistentbool", exists: true, comps: []string{"true", "false"}, directive: ShellCompDirectiveNoFileComp},
+		{desc: "root int flag", cmd: root, flagName: "introot", exists: true, directive: ShellCompDirectiveNoFileComp},
+		{desc: "root persistent duration flag", cmd: root, flagName: "persistentduration", exists: true, directive: ShellCompDirectiveNoFileComp},
+		{desc: "child float flag", cmd: child, flagName: "floatchild", exists: true, directive: ShellCompDirectiveNoFileComp},
+		{desc: "grandchild int slice flag", cmd: grandchild, flagName: "intslicegrandchild", exists: true, directive: ShellCompDirectiveNoFileComp},
+		{desc: "inherited persistent duration flag", cmd: child, flagName: "persistentduration", exists: true, directive: ShellCompDirectiveNoFileComp},
+		{desc: "root string flag", cmd: root, flagName: "stringroot"},
+		{desc: "root string slice flag", cmd: root, flagName: "sliceroot"},
+		{desc: "root string array flag", cmd: root, flagName: "arrayroot"},
+		{desc: "existing bool completion is kept", cmd: root, flagName: "custombool", exists: true, comps: []string{"custom"}, directive: ShellCompDirectiveDefault},
+		{desc: "existing non-bool completion is kept", cmd: root, flagName: "customint", exists: true, comps: []string{"custom"}, directive: ShellCompDirectiveDefault},
+	}
+
+	for _, tc := range testcases {
+		t.Run(tc.desc, func(t *testing.T) {
+			compFunc, exists := tc.cmd.GetFlagCompletionFunc(tc.flagName)
+			if exists != tc.exists {
+				t.Fatalf("unexpected existence of completion function: got %v, want %v", exists, tc.exists)
+			}
+			if !exists {
+				return
+			}
+			comps, directive := compFunc(tc.cmd, nil, "")
+			if strings.Join(comps, " ") != strings.Join(tc.comps, " ") {
+				t.Errorf("unexpected completions: got %q, want %q", comps, tc.comps)
+			}
+			if directive != tc.directive {
+				t.Errorf("unexpected directive: got %q, want %q", directive, tc.directive)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		args     []string
+		expected string
+	}{
+		{
+			args:     []string{"child", "--boolchild="},
+			expected: strings.Join([]string{"true", "false", ":4", "Completion ended with directive: ShellCompDirectiveNoFileComp", ""}, "\n"),
+		},
+		{
+			args:     []string{"--introot="},
+			expected: strings.Join([]string{":4", "Completion ended with directive: ShellCompDirectiveNoFileComp", ""}, "\n"),
+		},
+	} {
+		output, err := executeCommand(root, append([]string{ShellCompNoDescRequestCmd}, tc.args...)...)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if output != tc.expected {
+			t.Errorf("expected: %q, got: %q", tc.expected, output)
+		}
+	}
+}
+
+func TestRegisterNonFileFlagCompletionFuncsConcurrent(t *testing.T) {
+	root := &Command{Use: "root", Run: emptyRun}
+	root.Flags().Bool("boolroot", false, "")
+	root.Flags().Int("introot", 0, "")
+	child := &Command{Use: "child", Run: emptyRun}
+	child.Flags().Bool("boolchild", false, "")
+	root.AddCommand(child)
+
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			RegisterNonFileFlagCompletionFuncs(root)
+		}()
+	}
+	wg.Wait()
+
+	for _, tc := range []struct {
+		cmd      *Command
+		flagName string
+	}{{root, "boolroot"}, {root, "introot"}, {child, "boolchild"}} {
+		if _, exists := tc.cmd.GetFlagCompletionFunc(tc.flagName); !exists {
+			t.Errorf("missing completion function for %s", tc.flagName)
+		}
+	}
+}
+
 func TestGetEnvConfig(t *testing.T) {
 	testCases := []struct {
 		desc      string
