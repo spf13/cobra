@@ -163,9 +163,17 @@ func FixedCompletions(choices []Completion, directive ShellCompDirective) Comple
 	}
 }
 
+// BoolCompletions offers "true" and "false" without file completions.
+//
+// This method satisfies [CompletionFunc].
+// It can be used with [Command.RegisterFlagCompletionFunc] and for [Command.ValidArgsFunction].
+func BoolCompletions(cmd *Command, args []string, toComplete string) ([]Completion, ShellCompDirective) {
+	return []Completion{"true", "false"}, ShellCompDirectiveNoFileComp
+}
+
 // RegisterFlagCompletionFunc should be called to register a function to provide completion for a flag.
 //
-// You can use pre-defined completion functions such as [FixedCompletions] or [NoFileCompletions],
+// You can use pre-defined completion functions such as [FixedCompletions], [NoFileCompletions] or [BoolCompletions],
 // or you can define your own.
 func (c *Command) RegisterFlagCompletionFunc(flagName string, f CompletionFunc) error {
 	flag := c.Flag(flagName)
