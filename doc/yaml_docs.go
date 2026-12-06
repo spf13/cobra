@@ -121,7 +121,7 @@ func GenYamlCustom(cmd *cobra.Command, w io.Writer, linkHandler func(string) str
 		result := []string{}
 		if cmd.HasParent() {
 			parent := cmd.Parent()
-			result = append(result, parent.CommandPath()+" - "+parent.Short)
+			result = append(result, linkHandler(parent.CommandPath())+" - "+parent.Short)
 		}
 		children := cmd.Commands()
 		sort.Sort(byName(children))
@@ -129,7 +129,7 @@ func GenYamlCustom(cmd *cobra.Command, w io.Writer, linkHandler func(string) str
 			if !child.IsAvailableCommand() || child.IsAdditionalHelpTopicCommand() {
 				continue
 			}
-			result = append(result, child.CommandPath()+" - "+child.Short)
+			result = append(result, linkHandler(child.CommandPath())+" - "+child.Short)
 		}
 		yamlDoc.SeeAlso = result
 	}
