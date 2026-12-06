@@ -1045,6 +1045,14 @@ func (c *Command) execute(a []string) (err error) {
 }
 
 func (c *Command) preRun() {
+	// __complete parses the target command in getCompletions, which runs initializers after that parse.
+	if c.Name() == ShellCompRequestCmd {
+		return
+	}
+	runInitializers()
+}
+
+func runInitializers() {
 	for _, x := range initializers {
 		x()
 	}

@@ -376,6 +376,7 @@ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCo
 	if err = finalCmd.ParseFlags(finalArgs); err != nil {
 		return finalCmd, []Completion{}, ShellCompDirectiveDefault, fmt.Errorf("Error while parsing flags from args %v: %s", finalArgs, err.Error())
 	}
+	runInitializers()
 
 	realArgCount := finalCmd.Flags().NArg()
 	if newArgCount > realArgCount {

@@ -4127,3 +4127,56 @@ func TestCompletionDoesNotMutateOsArgs(t *testing.T) {
 		t.Errorf("os.Args[2] was mutated: expected %q, got %q", "x", os.Args[2])
 	}
 }
+
+func TestOnInitializeSeesParsedFlagsDuringCompletion(t *testing.T) {
+	saved := initializers
+	t.Cleanup(func() { initializers = saved })
+
+	const wantConfig = "custom.yaml"
+
+	newRoot := func() (*Command, *string) {
+		initializers = nil
+		var configFile string
+		var loaded string
+		rootCmd := &Command{Use: "tester", Run: emptyRun}
+		rootCmd.PersistentFlags().StringVar(&configFile, "config", "", "config file")
+		OnInitialize(func() { loaded = configFile })
+
+		clusterCmd := &Command{
+			Use: "cluster",
+			Run: emptyRun,
+			ValidArgsFunction: func(_ *Command, _ []string, _ string) ([]string, ShellCompDirective) {
+				if loaded != wantConfig {
+					return []string{"loaded:" + loaded}, ShellCompDirectiveNoFileComp
+				}
+				return []string{"describe"}, ShellCompDirectiveNoFileComp
+			},
+		}
+		rootCmd.AddCommand(clusterCmd)
+		return rootCmd, &loaded
+	}
+
+	t.Run("execute", func(t *testing.T) {
+		rootCmd, loaded := newRoot()
+		if _, err := executeCommand(rootCmd, "--config", wantConfig, "cluster"); err != nil {
+			t.Fatal(err)
+		}
+		if *loaded != wantConfig {
+			t.Fatalf("OnInitialize saw %q, want %q", *loaded, wantConfig)
+		}
+	})
+
+	t.Run("completion", func(t *testing.T) {
+		rootCmd, loaded := newRoot()
+		output, err := executeCommand(rootCmd, ShellCompRequestCmd, "--config", wantConfig, "cluster", "")
+		if err != nil {
+			t.Fatalf("completion: %v\n%s", err, output)
+		}
+		if *loaded != wantConfig {
+			t.Fatalf("OnInitialize saw %q during completion, want %q", *loaded, wantConfig)
+		}
+		if !strings.Contains(output, "describe") {
+			t.Fatalf("completion ran before initialization applied %q\n%s", wantConfig, output)
+		}
+	})
+}
