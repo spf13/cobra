@@ -41,6 +41,18 @@ func TestGenYamlDoc(t *testing.T) {
 	checkStringContains(t, output, fmt.Sprintf("- %s - %s", echoSubCmd.CommandPath(), echoSubCmd.Short))
 }
 
+func TestGenYamlCustomLinkHandler(t *testing.T) {
+	buf := new(bytes.Buffer)
+	handler := func(s string) string { return "link:" + s }
+	if err := GenYamlCustom(echoCmd, buf, handler); err != nil {
+		t.Fatal(err)
+	}
+	output := buf.String()
+
+	checkStringContains(t, output, fmt.Sprintf("- %s - %s", handler(rootCmd.CommandPath()), rootCmd.Short))
+	checkStringContains(t, output, fmt.Sprintf("- %s - %s", handler(echoSubCmd.CommandPath()), echoSubCmd.Short))
+}
+
 func TestGenYamlNoTag(t *testing.T) {
 	rootCmd.DisableAutoGenTag = true
 	defer func() { rootCmd.DisableAutoGenTag = false }()
