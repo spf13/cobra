@@ -16,6 +16,7 @@ package doc
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -39,6 +40,41 @@ func TestGenMdDoc(t *testing.T) {
 	checkStringContains(t, output, echoSubCmd.Short)
 	checkStringOmits(t, output, deprecatedCmd.Short)
 	checkStringContains(t, output, "Options inherited from parent commands")
+}
+
+func TestDocGenerationPreservesFlagOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		generate func(*cobra.Command, io.Writer) error
+	}{
+		{name: "Markdown", generate: GenMarkdown},
+		{name: "ReST", generate: GenReST},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := &cobra.Command{Use: "root"}
+			child := &cobra.Command{Use: "child"}
+			root.AddCommand(child)
+			root.PersistentFlags().Bool("global", false, "a flag inherited from root")
+			child.Flags().Bool("local", false, "a flag defined by child")
+
+			var localOutput, inheritedOutput, docs bytes.Buffer
+			local := child.NonInheritedFlags()
+			inherited := child.InheritedFlags()
+			local.SetOutput(&localOutput)
+			inherited.SetOutput(&inheritedOutput)
+
+			if err := tc.generate(child, &docs); err != nil {
+				t.Fatal(err)
+			}
+			checkStringContains(t, docs.String(), "--local")
+			checkStringContains(t, docs.String(), "--global")
+
+			local.PrintDefaults()
+			inherited.PrintDefaults()
+			checkStringContains(t, localOutput.String(), "--local")
+			checkStringContains(t, inheritedOutput.String(), "--global")
+		})
+	}
 }
 
 func TestGenMdDocWithNoLongOrSynopsis(t *testing.T) {
