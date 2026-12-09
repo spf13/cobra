@@ -824,6 +824,15 @@ func (c *Command) Traverse(args []string) (*Command, []string, error) {
 
 	for i, arg := range args {
 		switch {
+		// The delimiter ends flag and command discovery on this path, as `stripFlags`
+		// already does for the default `Find` path: every later token is positional,
+		// even one that names a subcommand. A `--` that is the value of the flag
+		// before it is not the delimiter, so `inFlag` keeps that on the branch below.
+		case arg == "--" && !inFlag:
+			if err := c.ParseFlags(flags); err != nil {
+				return nil, args, err
+			}
+			return c, args[i:], nil
 		// A long flag with a space separated value
 		case strings.HasPrefix(arg, "--") && !strings.Contains(arg, "="):
 			// TODO: this isn't quite right, we should really check ahead for 'true' or 'false'
