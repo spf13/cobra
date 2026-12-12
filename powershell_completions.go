@@ -124,9 +124,14 @@ filter __%[1]s_escapeStringWithSpecialChars {
     # First disable ActiveHelp which is not supported for Powershell
     ${env:%[10]s}=0
 
-    #call the command store the output in $out and redirect stderr and stdout to null
-    # $Out is an array contains each line per element
-    Invoke-Expression -OutVariable out "$RequestComp" 2>&1 | Out-Null
+    # Call the command and store its output in $out.
+    # The stderr redirection must be part of the command string itself: when it is
+    # applied to Invoke-Expression (as in: Invoke-Expression ... 2>&1 | Out-Null),
+    # the native command's stderr is not captured and leaks onto the console, which
+    # pollutes the prompt with, for example, the "Completion ended with directive"
+    # info line that __complete prints on stderr.
+    # $Out is an array containing one element per line of the command output.
+    Invoke-Expression -OutVariable out ("$RequestComp" + ' 2>$null') | Out-Null
 
     # get directive from last line
     [int]$Directive = $Out[-1].TrimStart(':')
