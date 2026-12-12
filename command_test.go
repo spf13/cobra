@@ -950,6 +950,117 @@ func TestHelpCommandExecuted(t *testing.T) {
 	checkStringContains(t, output, rootCmd.Long)
 }
 
+func TestHelpCommandWithoutOtherSubcommands(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		enable   bool
+		traverse bool
+		args     []string
+		wantRun  string
+	}{
+		{name: "default behavior", args: []string{"help"}, wantRun: "help"},
+		{name: "show help", enable: true, args: []string{"help"}},
+		{name: "positional argument", enable: true, args: []string{"cyan"}, wantRun: "cyan"},
+		{name: "positional help after double dash", enable: true, args: []string{"--", "help"}, wantRun: "help"},
+		{name: "traversed help after double dash", enable: true, traverse: true, args: []string{"--", "cyan", "help"}, wantRun: "cyan help"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var ran bool
+			var runArgs string
+			root := &Command{
+				Use:                      "palette",
+				Short:                    "Render a color palette",
+				EnableDefaultHelpCommand: tc.enable,
+				TraverseChildren:         tc.traverse,
+				Run: func(_ *Command, args []string) {
+					ran = true
+					runArgs = strings.Join(args, " ")
+				},
+			}
+			output, err := executeCommand(root, tc.args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantRun != "" {
+				if !ran || runArgs != tc.wantRun {
+					t.Fatalf("expected root to receive %q, got %q (ran=%v)", tc.wantRun, runArgs, ran)
+				}
+				return
+			}
+			if ran {
+				t.Fatal("running help invoked the root command")
+			}
+			checkStringContains(t, output, root.Short)
+		})
+	}
+}
+
+func TestCustomStandaloneHelpKeepsPositionalArguments(t *testing.T) {
+	root := &Command{
+		Use:                      "palette",
+		EnableDefaultHelpCommand: true,
+		Run: func(c *Command, args []string) {
+			c.Print(strings.Join(args, " "))
+		},
+	}
+	root.SetHelpCommand(&Command{
+		Use: "usage",
+		Run: func(c *Command, _ []string) {
+			c.Print("Show palette usage")
+		},
+	})
+	for _, tc := range []struct{ arg, want string }{
+		{arg: "usage", want: "Show palette usage"},
+		{arg: "cyan", want: "cyan"},
+	} {
+		output, err := executeCommand(root, tc.arg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if output != tc.want {
+			t.Errorf("palette %s: got %q, want %q", tc.arg, output, tc.want)
+		}
+	}
+}
+
+func TestStandaloneHelpPreservesPositionalCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		want     string
+		traverse bool
+	}{
+		{name: "positional completion", args: []string{"cyan", ""}, want: "blue\n:4\n"},
+		{name: "file completion", args: []string{"cy"}, want: ":0\n"},
+		{name: "help completion", args: []string{"hel"}, want: "help\tHelp about any command\n:0\n"},
+		{name: "help prefix after double dash", args: []string{"--", "hel"}, want: ":0\n"},
+		{name: "traversed help prefix after double dash", traverse: true, args: []string{"--", "hel"}, want: ":0\n"},
+		{name: "traversed positional completion after double dash", traverse: true, args: []string{"--", "cyan", "help", ""}, want: "blue\n:4\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := &Command{
+				Use:                      "palette",
+				EnableDefaultHelpCommand: true,
+				TraverseChildren:         tc.traverse,
+				Run:                      emptyRun,
+				ValidArgsFunction: func(_ *Command, args []string, _ string) ([]Completion, ShellCompDirective) {
+					if len(args) > 0 && args[0] == "cyan" {
+						return []Completion{"blue"}, ShellCompDirectiveNoFileComp
+					}
+					return nil, ShellCompDirectiveDefault
+				},
+			}
+			output, err := executeCommand(root, append([]string{ShellCompRequestCmd}, tc.args...)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(output, tc.want) {
+				t.Errorf("expected output to start with %q, got %q", tc.want, output)
+			}
+		})
+	}
+}
+
 func TestHelpCommandExecutedOnChild(t *testing.T) {
 	rootCmd := &Command{Use: "root", Run: emptyRun}
 	childCmd := &Command{Use: "child", Long: "Long description", Run: emptyRun}

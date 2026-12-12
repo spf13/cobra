@@ -229,6 +229,10 @@ type Command struct {
 	// TraverseChildren parses flags on all parents before executing child command.
 	TraverseChildren bool
 
+	// EnableDefaultHelpCommand adds the default help command even if there are
+	// no other subcommands.
+	EnableDefaultHelpCommand bool
+
 	// Hidden defines, if this command is hidden and should NOT show up in the list of available commands.
 	Hidden bool
 
@@ -824,6 +828,14 @@ func (c *Command) Traverse(args []string) (*Command, []string, error) {
 
 	for i, arg := range args {
 		switch {
+		// Preserve positional arguments after the separator with standalone help.
+		case arg == "--" && c.hasOnlyStandaloneHelp(nil):
+			if !inFlag {
+				return c, args, nil
+			}
+			inFlag = false
+			flags = append(flags, arg)
+			continue
 		// A long flag with a space separated value
 		case strings.HasPrefix(arg, "--") && !strings.Contains(arg, "="):
 			// TODO: this isn't quite right, we should really check ahead for 'true' or 'false'
@@ -1259,9 +1271,9 @@ func (c *Command) InitDefaultVersionFlag() {
 
 // InitDefaultHelpCmd adds default help command to c.
 // It is called automatically by executing the c or by calling help and usage.
-// If c already has help command or c has no subcommands, it will do nothing.
+// If c has no subcommands, it does nothing unless EnableDefaultHelpCommand is set.
 func (c *Command) InitDefaultHelpCmd() {
-	if !c.HasSubCommands() {
+	if !c.HasSubCommands() && !c.EnableDefaultHelpCommand {
 		return
 	}
 
@@ -1600,6 +1612,25 @@ func (c *Command) Runnable() bool {
 // HasSubCommands determines if the command has children commands.
 func (c *Command) HasSubCommands() bool {
 	return len(c.commands) > 0
+}
+
+// hasOnlyStandaloneHelp reports whether the opt-in help command is the sole
+// subcommand, optionally ignoring the command serving a completion request.
+func (c *Command) hasOnlyStandaloneHelp(completion *Command) bool {
+	if !c.EnableDefaultHelpCommand || c.helpCommand == nil {
+		return false
+	}
+	foundHelp := false
+	for _, child := range c.commands {
+		switch child {
+		case c.helpCommand:
+			foundHelp = true
+		case completion:
+		default:
+			return false
+		}
+	}
+	return foundHelp
 }
 
 // IsAvailableCommand determines if a command is available as a non-help command

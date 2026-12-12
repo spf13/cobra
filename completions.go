@@ -325,21 +325,18 @@ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCo
 	var finalCmd *Command
 	var finalArgs []string
 	var err error
-	// Find the real command for which completion must be performed
-	// check if we need to traverse here to parse local flags on parent commands
-	if c.Root().TraverseChildren {
-		finalCmd, finalArgs, err = c.Root().Traverse(trimmedArgs)
-	} else {
-		// For Root commands that don't specify any value for their Args fields, when we call
-		// Find(), if those Root commands don't have any sub-commands, they will accept arguments.
-		// However, because we have added the __complete sub-command in the current code path, the
-		// call to Find() -> legacyArgs() will return an error if there are any arguments.
-		// To avoid this, we first remove the __complete command to get back to having no sub-commands.
-		rootCmd := c.Root()
-		if len(rootCmd.Commands()) == 1 {
-			rootCmd.RemoveCommand(c)
-		}
+	// Remove the temporary completion command when the root would accept
+	// positional arguments without it, including roots with standalone help.
+	rootCmd := c.Root()
+	if rootCmd.hasOnlyStandaloneHelp(c) || !rootCmd.TraverseChildren && len(rootCmd.Commands()) == 1 {
+		rootCmd.RemoveCommand(c)
+	}
 
+	// Find the real command for which completion must be performed, parsing
+	// local flags on parent commands when traversal is enabled.
+	if rootCmd.TraverseChildren {
+		finalCmd, finalArgs, err = rootCmd.Traverse(trimmedArgs)
+	} else {
 		finalCmd, finalArgs, err = rootCmd.Find(trimmedArgs)
 	}
 	if err != nil {
@@ -512,8 +509,10 @@ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCo
 				})
 			}
 
-			// Complete subcommand names, including the help command
-			if len(finalArgs) == 0 && !foundLocalNonPersistentFlag {
+			standaloneHelp := finalCmd.hasOnlyStandaloneHelp(nil)
+			// Complete subcommand names. When help is standalone, preserve the
+			// positional completion path after the end of flag parsing.
+			if len(finalArgs) == 0 && !foundLocalNonPersistentFlag && (!standaloneHelp || flagCompletion) {
 				// We only complete sub-commands if:
 				// - there are no arguments on the command-line and
 				// - there are no local, non-persistent flags on the command-line or TraverseChildren is true
@@ -522,7 +521,9 @@ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCo
 						if strings.HasPrefix(subCmd.Name(), toComplete) {
 							completions = append(completions, CompletionWithDesc(subCmd.Name(), subCmd.Short))
 						}
-						directive = ShellCompDirectiveNoFileComp
+						if !standaloneHelp {
+							directive = ShellCompDirectiveNoFileComp
+						}
 					}
 				}
 			}
@@ -762,7 +763,8 @@ func (c *Command) InitDefaultCompletionCmd(args ...string) {
 	// Special case to know if there are sub-commands or not.
 	hasSubCommands := false
 	for _, cmd := range c.commands {
-		if cmd.Name() != ShellCompRequestCmd && cmd.Name() != helpCommandName {
+		optInHelp := c.EnableDefaultHelpCommand && cmd == c.helpCommand
+		if !optInHelp && cmd.Name() != ShellCompRequestCmd && cmd.Name() != helpCommandName {
 			// We found a real sub-command (not 'help' or '__complete')
 			hasSubCommands = true
 			break
