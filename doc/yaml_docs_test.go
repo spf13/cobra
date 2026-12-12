@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"go.yaml.in/yaml/v3"
 )
 
 func TestGenYamlDoc(t *testing.T) {
@@ -81,6 +82,42 @@ func TestGenYamlDocRunnable(t *testing.T) {
 	output := buf.String()
 
 	checkStringContains(t, output, "usage: "+rootCmd.Use)
+}
+
+func TestGenYamlLongDefaultValue(t *testing.T) {
+	// A default value longer than 60 characters must be emitted unchanged,
+	// whether or not the flag has a shorthand.
+	longDefault := "https://example.com/a/very/long/default/value/that/exceeds/sixty/characters"
+
+	c := &cobra.Command{Use: "do", Run: emptyRun}
+	c.Flags().String("long", longDefault, "flag without shorthand")
+	c.Flags().StringP("short", "s", longDefault, "flag with shorthand")
+
+	buf := new(bytes.Buffer)
+	if err := GenYaml(c, buf); err != nil {
+		t.Fatal(err)
+	}
+
+	var doc cmdDoc
+	if err := yaml.Unmarshal(buf.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{"long", "short"} {
+		found := false
+		for _, opt := range doc.Options {
+			if opt.Name != name {
+				continue
+			}
+			found = true
+			if opt.DefaultValue != longDefault {
+				t.Errorf("flag %q: expected default value %q, got %q", name, longDefault, opt.DefaultValue)
+			}
+		}
+		if !found {
+			t.Errorf("flag %q not found in generated YAML", name)
+		}
+	}
 }
 
 func BenchmarkGenYamlToFile(b *testing.B) {

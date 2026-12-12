@@ -164,7 +164,7 @@ func genFlagResult(flags *pflag.FlagSet) []cmdOption {
 		} else {
 			opt := cmdOption{
 				Name:         flag.Name,
-				DefaultValue: forceMultiLine(flag.DefValue),
+				DefaultValue: flag.DefValue,
 				Usage:        forceMultiLine(flag.Usage),
 			}
 			result = append(result, opt)
