@@ -819,6 +819,11 @@ func (c *Command) findNext(next string) *Command {
 // Traverse the command tree to find the command, and parse args for
 // each parent.
 func (c *Command) Traverse(args []string) (*Command, []string, error) {
+	var occurrences flagOccurrences
+	return c.traverse(args, &occurrences)
+}
+
+func (c *Command) traverse(args []string, occurrences *flagOccurrences) (*Command, []string, error) {
 	flags := []string{}
 	inFlag := false
 
@@ -851,10 +856,10 @@ func (c *Command) Traverse(args []string) (*Command, []string, error) {
 			return c, args, nil
 		}
 
-		if err := c.ParseFlags(flags); err != nil {
+		if err := c.parseFlags(flags, occurrences); err != nil {
 			return nil, args, err
 		}
-		return cmd.Traverse(args[i+1:])
+		return cmd.traverse(args[i+1:], occurrences)
 	}
 	return c, args, nil
 }
@@ -902,7 +907,7 @@ func (c *Command) ArgsLenAtDash() int {
 	return c.Flags().ArgsLenAtDash()
 }
 
-func (c *Command) execute(a []string) (err error) {
+func (c *Command) execute(a []string, occurrences *flagOccurrences) (err error) {
 	if c == nil {
 		return fmt.Errorf("called Execute() on a nil Command")
 	}
@@ -916,7 +921,7 @@ func (c *Command) execute(a []string) (err error) {
 	c.InitDefaultHelpFlag()
 	c.InitDefaultVersionFlag()
 
-	err = c.ParseFlags(a)
+	err = c.parseFlags(a, occurrences)
 	if err != nil {
 		return c.FlagErrorFunc()(c, err)
 	}
@@ -1116,9 +1121,10 @@ func (c *Command) ExecuteC() (cmd *Command, err error) {
 	// are properly created also
 	c.checkCommandGroups()
 
+	var occurrences flagOccurrences
 	var flags []string
 	if c.TraverseChildren {
-		cmd, flags, err = c.Traverse(args)
+		cmd, flags, err = c.traverse(args, &occurrences)
 	} else {
 		cmd, flags, err = c.Find(args)
 	}
@@ -1145,7 +1151,7 @@ func (c *Command) ExecuteC() (cmd *Command, err error) {
 		cmd.ctx = c.ctx
 	}
 
-	err = cmd.execute(flags)
+	err = cmd.execute(flags, &occurrences)
 	if err != nil {
 		// Always show help if requested, even if SilenceErrors is in
 		// effect
@@ -1866,6 +1872,11 @@ func (c *Command) persistentFlag(name string) (flag *flag.Flag) {
 
 // ParseFlags parses persistent flag tree and local flags.
 func (c *Command) ParseFlags(args []string) error {
+	var occurrences flagOccurrences
+	return c.parseFlags(args, &occurrences)
+}
+
+func (c *Command) parseFlags(args []string, occurrences *flagOccurrences) error {
 	if c.DisableFlagParsing {
 		return nil
 	}
@@ -1879,7 +1890,7 @@ func (c *Command) ParseFlags(args []string) error {
 	// do it here after merging all flags and just before parse
 	c.Flags().ParseErrorsAllowlist = flag.ParseErrorsAllowlist(c.FParseErrWhitelist)
 
-	err := c.Flags().Parse(args)
+	err := occurrences.parse(c.Flags(), args)
 	// Print warnings if they occurred (e.g. deprecated flag messages).
 	if c.flagErrorBuf.Len()-beforeErrorBufLen > 0 && err == nil {
 		c.Print(c.flagErrorBuf.String())
