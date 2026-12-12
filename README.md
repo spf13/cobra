@@ -14,7 +14,7 @@
 
 [![Test](https://img.shields.io/github/actions/workflow/status/spf13/cobra/test.yml?branch=main&style=flat-square&label=test&logo=githubactions&logoColor=white)](https://github.com/spf13/cobra/actions?query=workflow%3ATest)
 [![Go Reference](https://img.shields.io/badge/go%20reference-pkg.go.dev-00ADD8?style=flat-square&logo=go&logoColor=white)](https://pkg.go.dev/github.com/spf13/cobra)
-[![Go Report Card](https://img.shields.io/badge/go%20report%20card-checked-brightgreen?style=flat-square)](https://goreportcard.com/report/github.com/spf13/cobra)
+[![Go Version](https://img.shields.io/github/go-mod/go-version/spf13/cobra?style=flat-square)](go.mod)
 [![License](https://img.shields.io/github/license/spf13/cobra?style=flat-square)](LICENSE.txt)
 
 </div>
