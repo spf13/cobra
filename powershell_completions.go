@@ -145,9 +145,12 @@ filter __%[1]s_escapeStringWithSpecialChars {
     __%[1]s_debug "The completion directive is: $Directive"
 
     if ($Directives.Count -le 1) {
-        # The command produced no output, or the directive was the only line of
-        # output, so there are no completions to offer.  Return without emitting
-        # anything to keep PSReadLine from falling back to file completion.
+        # A bare return allows file completion. PowerShell 7.7 and later
+        # accept an explicit null to suppress it. Older versions throw.
+        if (($Directive -band $ShellCompDirectiveNoFileComp) -ne 0 -and
+            $PSVersionTable.PSVersion -ge [version]'7.7.0') {
+            return $null
+        }
         return
     }
 
