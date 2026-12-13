@@ -51,18 +51,23 @@ type cmdDoc struct {
 // subcmds, `sub` and `sub-third`, and `sub` has a subcommand called `third`
 // it is undefined which help output will be in the file `cmd-sub-third.1`.
 func GenYamlTree(cmd *cobra.Command, dir string) error {
-	identity := func(s string) string { return s }
 	emptyStr := func(s string) string { return "" }
-	return GenYamlTreeCustom(cmd, dir, emptyStr, identity)
+	return genYamlTree(cmd, dir, emptyStr, commandPathLink)
 }
 
 // GenYamlTreeCustom creates yaml structured ref files.
+// The linkHandler receives the name of the yaml file of each related command
+// (for example "root_sub.yaml") and returns the text used in see_also.
 func GenYamlTreeCustom(cmd *cobra.Command, dir string, filePrepender, linkHandler func(string) string) error {
+	return genYamlTree(cmd, dir, filePrepender, filenameLink(linkHandler))
+}
+
+func genYamlTree(cmd *cobra.Command, dir string, filePrepender func(string) string, link func(*cobra.Command) string) error {
 	for _, c := range cmd.Commands() {
 		if !c.IsAvailableCommand() || c.IsAdditionalHelpTopicCommand() {
 			continue
 		}
-		if err := GenYamlTreeCustom(c, dir, filePrepender, linkHandler); err != nil {
+		if err := genYamlTree(c, dir, filePrepender, link); err != nil {
 			return err
 		}
 	}
@@ -78,7 +83,7 @@ func GenYamlTreeCustom(cmd *cobra.Command, dir string, filePrepender, linkHandle
 	if _, err := io.WriteString(f, filePrepender(filename)); err != nil {
 		return err
 	}
-	if err := GenYamlCustom(cmd, f, linkHandler); err != nil {
+	if err := genYaml(cmd, f, link); err != nil {
 		return err
 	}
 	return nil
@@ -86,11 +91,30 @@ func GenYamlTreeCustom(cmd *cobra.Command, dir string, filePrepender, linkHandle
 
 // GenYaml creates yaml output.
 func GenYaml(cmd *cobra.Command, w io.Writer) error {
-	return GenYamlCustom(cmd, w, func(s string) string { return s })
+	return genYaml(cmd, w, commandPathLink)
 }
 
 // GenYamlCustom creates custom yaml output.
+// The linkHandler receives the name of the yaml file of each related command
+// (for example "root_sub.yaml") and returns the text used in see_also.
 func GenYamlCustom(cmd *cobra.Command, w io.Writer, linkHandler func(string) string) error {
+	return genYaml(cmd, w, filenameLink(linkHandler))
+}
+
+// commandPathLink is the see_also text used by the plain generators.
+func commandPathLink(cmd *cobra.Command) string {
+	return cmd.CommandPath()
+}
+
+// filenameLink adapts a linkHandler, which works on file names, to a see_also
+// text function.
+func filenameLink(linkHandler func(string) string) func(*cobra.Command) string {
+	return func(cmd *cobra.Command) string {
+		return linkHandler(strings.ReplaceAll(cmd.CommandPath(), " ", "_") + ".yaml")
+	}
+}
+
+func genYaml(cmd *cobra.Command, w io.Writer, link func(*cobra.Command) string) error {
 	cmd.InitDefaultHelpCmd()
 	cmd.InitDefaultHelpFlag()
 
@@ -121,7 +145,7 @@ func GenYamlCustom(cmd *cobra.Command, w io.Writer, linkHandler func(string) str
 		result := []string{}
 		if cmd.HasParent() {
 			parent := cmd.Parent()
-			result = append(result, linkHandler(parent.CommandPath())+" - "+parent.Short)
+			result = append(result, link(parent)+" - "+parent.Short)
 		}
 		children := cmd.Commands()
 		sort.Sort(byName(children))
@@ -129,7 +153,7 @@ func GenYamlCustom(cmd *cobra.Command, w io.Writer, linkHandler func(string) str
 			if !child.IsAvailableCommand() || child.IsAdditionalHelpTopicCommand() {
 				continue
 			}
-			result = append(result, linkHandler(child.CommandPath())+" - "+child.Short)
+			result = append(result, link(child)+" - "+child.Short)
 		}
 		yamlDoc.SeeAlso = result
 	}

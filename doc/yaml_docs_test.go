@@ -18,7 +18,9 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -42,15 +44,113 @@ func TestGenYamlDoc(t *testing.T) {
 }
 
 func TestGenYamlCustomLinkHandler(t *testing.T) {
+	tests := []struct {
+		name    string
+		cmd     *cobra.Command
+		handler func(string) string
+		want    []string
+	}{
+		{
+			name:    "prefix handler receives filenames",
+			cmd:     echoCmd,
+			handler: func(s string) string { return "/reference/" + s },
+			want: []string{
+				"- /reference/root.yaml - " + rootCmd.Short,
+				"- /reference/root_echo_times.yaml - " + timesCmd.Short,
+			},
+		},
+		{
+			name: "extension-stripping handler from the docs",
+			cmd:  echoCmd,
+			handler: func(name string) string {
+				base := strings.TrimSuffix(name, path.Ext(name))
+				return "/commands/" + strings.ToLower(base) + "/"
+			},
+			want: []string{
+				"- /commands/root/ - " + rootCmd.Short,
+				"- /commands/root_echo_times/ - " + timesCmd.Short,
+			},
+		},
+		{
+			name:    "command without a parent",
+			cmd:     rootCmd,
+			handler: func(s string) string { return "/reference/" + s },
+			want: []string{
+				"- /reference/root_echo.yaml - " + echoCmd.Short,
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var received []string
+			handler := func(s string) string {
+				received = append(received, s)
+				return tt.handler(s)
+			}
+
+			buf := new(bytes.Buffer)
+			if err := GenYamlCustom(tt.cmd, buf, handler); err != nil {
+				t.Fatal(err)
+			}
+			output := buf.String()
+
+			for _, want := range tt.want {
+				checkStringContains(t, output, want)
+			}
+			if len(received) == 0 {
+				t.Fatal("linkHandler was never called")
+			}
+			for _, name := range received {
+				if strings.Contains(name, " ") || !strings.HasSuffix(name, ".yaml") {
+					t.Errorf("linkHandler got %q, want a filename without spaces ending in .yaml", name)
+				}
+			}
+		})
+	}
+}
+
+func TestGenYamlPlainKeepsCommandPaths(t *testing.T) {
+	want := []string{
+		"- " + rootCmd.CommandPath() + " - " + rootCmd.Short,
+		"- " + timesCmd.CommandPath() + " - " + timesCmd.Short,
+	}
+
 	buf := new(bytes.Buffer)
-	handler := func(s string) string { return "link:" + s }
-	if err := GenYamlCustom(echoCmd, buf, handler); err != nil {
+	if err := GenYaml(echoCmd, buf); err != nil {
 		t.Fatal(err)
 	}
-	output := buf.String()
+	for _, w := range want {
+		checkStringContains(t, buf.String(), w)
+	}
+	checkStringOmits(t, buf.String(), ".yaml - ")
 
-	checkStringContains(t, output, fmt.Sprintf("- %s - %s", handler(rootCmd.CommandPath()), rootCmd.Short))
-	checkStringContains(t, output, fmt.Sprintf("- %s - %s", handler(echoSubCmd.CommandPath()), echoSubCmd.Short))
+	tmpdir := t.TempDir()
+	if err := GenYamlTree(rootCmd, tmpdir); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(tmpdir, "root_echo.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range want {
+		checkStringContains(t, string(got), w)
+	}
+	checkStringOmits(t, string(got), ".yaml - ")
+}
+
+func TestGenYamlTreeCustomLinkHandler(t *testing.T) {
+	tmpdir := t.TempDir()
+	handler := func(s string) string { return "/reference/" + s }
+	if err := GenYamlTreeCustom(rootCmd, tmpdir, func(string) string { return "" }, handler); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(tmpdir, "root_echo.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkStringContains(t, string(got), "- /reference/root.yaml - "+rootCmd.Short)
+	checkStringContains(t, string(got), "- /reference/root_echo_times.yaml - "+timesCmd.Short)
 }
 
 func TestGenYamlNoTag(t *testing.T) {
