@@ -868,6 +868,14 @@ func TestRequiredFlags(t *testing.T) {
 	}
 }
 
+func TestValidateRequiredFlagsWithEmptyAnnotation(t *testing.T) {
+	c := &Command{Use: "c", Run: emptyRun}
+	c.Flags().String("foo", "", "")
+	assertNoErr(t, c.Flags().SetAnnotation("foo", BashCompOneRequiredFlag, []string{}))
+
+	assertNoErr(t, c.ValidateRequiredFlags())
+}
+
 func TestPersistentRequiredFlags(t *testing.T) {
 	parent := &Command{Use: "parent", Run: emptyRun}
 	parent.PersistentFlags().String("foo1", "", "")
