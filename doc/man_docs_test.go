@@ -214,6 +214,26 @@ func assertNextLineEquals(scanner *bufio.Scanner, expectedLine string) error {
 	return fmt.Errorf("hit EOF before finding %v", expectedLine)
 }
 
+func TestGenManAngleBrackets(t *testing.T) {
+	cmd := &cobra.Command{
+		Use:   "copy [<remote>:]<instance>",
+		Short: "Copy an <instance>",
+		Run:   emptyRun,
+	}
+	cmd.Flags().String("target", "<default>", "target <name>")
+
+	buf := new(bytes.Buffer)
+	if err := GenMan(cmd, &GenManHeader{Section: "1"}, buf); err != nil {
+		t.Fatal(err)
+	}
+	output := buf.String()
+
+	checkStringContains(t, output, "[<remote>:]<instance>")
+	checkStringContains(t, output, "Copy an <instance>")
+	checkStringContains(t, output, "target <name>")
+	checkStringContains(t, output, `"<default>"`)
+}
+
 func BenchmarkGenManToFile(b *testing.B) {
 	file, err := os.CreateTemp("", "")
 	if err != nil {
