@@ -20,8 +20,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -64,6 +66,49 @@ func TestGenManDoc(t *testing.T) {
 	checkStringContains(t, output, translate(echoSubCmd.Name()))
 	checkStringOmits(t, output, translate(deprecatedCmd.Name()))
 	checkStringContains(t, output, translate("Auto generated"))
+}
+
+func TestGenManSourceDateEpoch(t *testing.T) {
+	const envKey = "SOURCE_DATE_EPOCH"
+	epoch := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	previousEpoch, hadEpoch := os.LookupEnv(envKey)
+	if err := os.Setenv(envKey, strconv.FormatInt(epoch.Unix(), 10)); err != nil {
+		t.Fatal(err)
+	}
+	previousLocal := time.Local
+	t.Cleanup(func() {
+		time.Local = previousLocal
+		if hadEpoch {
+			assertNoErr(t, os.Setenv(envKey, previousEpoch))
+		} else {
+			assertNoErr(t, os.Unsetenv(envKey))
+		}
+	})
+
+	west := time.FixedZone("UTC-8", -8*60*60)
+	localDate := epoch.In(west)
+	for _, tc := range []struct {
+		name string
+		zone *time.Location
+		date *time.Time
+		want time.Time
+	}{
+		{name: "UTC host", zone: time.UTC, want: epoch},
+		{name: "host west of UTC", zone: west, want: epoch},
+		{name: "explicit date", zone: west, date: &localDate, want: localDate},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			time.Local = tc.zone
+			var buf bytes.Buffer
+			cmd := &cobra.Command{Use: "example"}
+			if err := GenMan(cmd, &GenManHeader{Date: tc.date}, &buf); err != nil {
+				t.Fatal(err)
+			}
+			output := buf.String()
+			checkStringContains(t, output, `.TH "EXAMPLE" "1" "`+tc.want.Format("Jan 2006")+`"`)
+			checkStringContains(t, output, ".SH HISTORY\n"+tc.want.Format("2-Jan-2006")+" Auto generated")
+		})
+	}
 }
 
 func TestGenManNoHiddenParents(t *testing.T) {

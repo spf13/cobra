@@ -129,7 +129,7 @@ func fillHeader(header *GenManHeader, name string, disableAutoGen bool) error {
 			if err != nil {
 				return fmt.Errorf("invalid SOURCE_DATE_EPOCH: %v", err)
 			}
-			now = time.Unix(unixEpoch, 0)
+			now = time.Unix(unixEpoch, 0).UTC()
 		}
 		header.Date = &now
 	}
