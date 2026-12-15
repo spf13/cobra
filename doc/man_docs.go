@@ -140,18 +140,27 @@ func fillHeader(header *GenManHeader, name string, disableAutoGen bool) error {
 	return nil
 }
 
+// escapeManText escapes angle brackets in plain-text fields so that
+// placeholders such as <instance> are not parsed as HTML tags and
+// dropped when the generated markdown is converted to a man page.
+func escapeManText(s string) string {
+	r := strings.NewReplacer("<", `\<`, ">", `\>`)
+	return r.Replace(s)
+}
+
 func manPreamble(buf io.StringWriter, header *GenManHeader, cmd *cobra.Command, dashedName string) {
 	description := cmd.Long
 	if len(description) == 0 {
-		description = cmd.Short
+		// Short is plain text, unlike Long which may contain markdown.
+		description = escapeManText(cmd.Short)
 	}
 
 	cobra.WriteStringAndCheck(buf, fmt.Sprintf(`%% "%s" "%s" "%s" "%s" "%s"
 # NAME
 `, header.Title, header.Section, header.date, header.Source, header.Manual))
-	cobra.WriteStringAndCheck(buf, fmt.Sprintf("%s \\- %s\n\n", dashedName, cmd.Short))
+	cobra.WriteStringAndCheck(buf, fmt.Sprintf("%s \\- %s\n\n", dashedName, escapeManText(cmd.Short)))
 	cobra.WriteStringAndCheck(buf, "# SYNOPSIS\n")
-	cobra.WriteStringAndCheck(buf, fmt.Sprintf("**%s**\n\n", cmd.UseLine()))
+	cobra.WriteStringAndCheck(buf, fmt.Sprintf("**%s**\n\n", escapeManText(cmd.UseLine())))
 	cobra.WriteStringAndCheck(buf, "# DESCRIPTION\n")
 	cobra.WriteStringAndCheck(buf, description+"\n\n")
 }
@@ -170,17 +179,17 @@ func manPrintFlags(buf io.StringWriter, flags *pflag.FlagSet) {
 		if len(flag.NoOptDefVal) > 0 {
 			format += "["
 		}
+		defValue := flag.DefValue
 		if flag.Value.Type() == "string" {
 			// put quotes on the value
-			format += "=%q"
-		} else {
-			format += "=%s"
+			defValue = strconv.Quote(defValue)
 		}
+		format += "=%s"
 		if len(flag.NoOptDefVal) > 0 {
 			format += "]"
 		}
 		format += "\n\t%s\n\n"
-		cobra.WriteStringAndCheck(buf, fmt.Sprintf(format, flag.DefValue, flag.Usage))
+		cobra.WriteStringAndCheck(buf, fmt.Sprintf(format, escapeManText(defValue), escapeManText(flag.Usage)))
 	})
 }
 
