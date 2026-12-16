@@ -222,6 +222,7 @@ func TestGenManAngleBrackets(t *testing.T) {
 	}
 	cmd.Flags().String("target", "<default>", "target <name>")
 	cmd.Flags().String("output", "", "write to `<name>` or <other>")
+	cmd.Flags().String("escaped", "", "copy \\<name\\> and <other>")
 
 	buf := new(bytes.Buffer)
 	if err := GenMan(cmd, &GenManHeader{Section: "1"}, buf); err != nil {
@@ -237,6 +238,9 @@ func TestGenManAngleBrackets(t *testing.T) {
 	// printed, while the placeholder outside them is still kept.
 	checkStringContains(t, output, "write to \\fB<name>\\fR or <other>")
 	checkStringOmits(t, output, "\\<name\\>")
+	// Already escaped brackets keep their placeholder instead of
+	// gaining a second backslash that cancels the first.
+	checkStringContains(t, output, "copy <name> and <other>")
 }
 
 func BenchmarkGenManToFile(b *testing.B) {
