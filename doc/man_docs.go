@@ -143,9 +143,38 @@ func fillHeader(header *GenManHeader, name string, disableAutoGen bool) error {
 // escapeManText escapes angle brackets in plain-text fields so that
 // placeholders such as <instance> are not parsed as HTML tags and
 // dropped when the generated markdown is converted to a man page.
+// Text between backticks is left alone: inside a markdown code span
+// the angle brackets are already literal, and escaping them would
+// print the backslashes. pflag uses backticks to name a flag's value,
+// so this shows up in real usage strings.
 func escapeManText(s string) string {
 	r := strings.NewReplacer("<", `\<`, ">", `\>`)
-	return r.Replace(s)
+	var b strings.Builder
+	for {
+		open := strings.IndexByte(s, '`')
+		if open < 0 {
+			b.WriteString(r.Replace(s))
+			return b.String()
+		}
+		// The closing delimiter is a run of backticks of the same
+		// length as the opening one.
+		end := open
+		for end < len(s) && s[end] == '`' {
+			end++
+		}
+		delim := s[open:end]
+		close := strings.Index(s[end:], delim)
+		if close < 0 {
+			// No closing backtick, so this is not a code span and
+			// the rest is plain text.
+			b.WriteString(r.Replace(s))
+			return b.String()
+		}
+		close += end
+		b.WriteString(r.Replace(s[:open]))
+		b.WriteString(s[open : close+len(delim)])
+		s = s[close+len(delim):]
+	}
 }
 
 func manPreamble(buf io.StringWriter, header *GenManHeader, cmd *cobra.Command, dashedName string) {
