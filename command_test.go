@@ -29,6 +29,63 @@ import (
 
 func emptyRun(*Command, []string) {}
 
+func TestGeneratedHelpFlagDisplay(t *testing.T) {
+	cmd := &Command{Use: "test", Run: emptyRun}
+	cmd.InitDefaultHelpFlag()
+
+	helpFlag := cmd.Flags().Lookup(helpFlagName)
+	if helpFlag == nil {
+		t.Fatal("expected InitDefaultHelpFlag to register a help flag")
+	}
+	if got := helpFlag.Usage; got != "help for test" {
+		t.Errorf("expected usage %q, got %q", "help for test", got)
+	}
+
+	// The generated help flag must display without the boolean [=true|false]
+	// hint, added in pflag 1.1.0
+	checkStringContains(t, cmd.Flags().FlagUsages(), "-h, --help")
+	checkStringOmits(t, cmd.Flags().FlagUsages(), "--help[=true|false]")
+}
+
+func TestGeneratedHelpFlagParsesLikePflagBool(t *testing.T) {
+	// The generated help flag is registered with a custom value type so its
+	// usage line omits pflag's boolean [=true|false] hint. To everything
+	// else it must behave exactly like a flag registered with BoolP.
+	cmd := &Command{Use: "test", Run: emptyRun}
+	cmd.InitDefaultHelpFlag()
+	helpFlag := cmd.Flags().Lookup(helpFlagName)
+
+	want := &Command{Use: "test", Run: emptyRun}
+	want.Flags().BoolP(helpFlagName, "h", false, "")
+	ref := want.Flags().Lookup(helpFlagName)
+
+	if helpFlag.Value.Type() != ref.Value.Type() {
+		t.Errorf("Type(): got %q, want %q", helpFlag.Value.Type(), ref.Value.Type())
+	}
+	if helpFlag.DefValue != ref.DefValue {
+		t.Errorf("DefValue: got %q, want %q", helpFlag.DefValue, ref.DefValue)
+	}
+	if helpFlag.NoOptDefVal != ref.NoOptDefVal {
+		t.Errorf("NoOptDefVal: got %q, want %q", helpFlag.NoOptDefVal, ref.NoOptDefVal)
+	}
+	if helpFlag.Value.String() != ref.Value.String() {
+		t.Errorf("default String(): got %q, want %q", helpFlag.Value.String(), ref.Value.String())
+	}
+
+	for _, v := range []string{"true", "false", "bogus"} {
+		gotErr := helpFlag.Value.Set(v)
+		refErr := ref.Value.Set(v)
+		if (gotErr == nil) != (refErr == nil) {
+			t.Errorf("Set(%q): got err %v, want err %v", v, gotErr, refErr)
+		}
+		gotBool, gotBoolErr := cmd.Flags().GetBool(helpFlagName)
+		refBool, refBoolErr := want.Flags().GetBool(helpFlagName)
+		if gotBool != refBool || (gotBoolErr == nil) != (refBoolErr == nil) {
+			t.Errorf("GetBool after Set(%q): got %v, %v; want %v, %v", v, gotBool, gotBoolErr, refBool, refBoolErr)
+		}
+	}
+}
+
 func executeCommand(root *Command, args ...string) (output string, err error) {
 	_, output, err = executeCommandC(root, args...)
 	return output, err
