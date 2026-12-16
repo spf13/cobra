@@ -221,6 +221,7 @@ func TestGenManAngleBrackets(t *testing.T) {
 		Run:   emptyRun,
 	}
 	cmd.Flags().String("target", "<default>", "target <name>")
+	cmd.Flags().String("output", "", "write to `<name>` or <other>")
 
 	buf := new(bytes.Buffer)
 	if err := GenMan(cmd, &GenManHeader{Section: "1"}, buf); err != nil {
@@ -232,6 +233,10 @@ func TestGenManAngleBrackets(t *testing.T) {
 	checkStringContains(t, output, "Copy an <instance>")
 	checkStringContains(t, output, "target <name>")
 	checkStringContains(t, output, `"<default>"`)
+	// Inside backticks the brackets stay literal, with no backslashes
+	// printed, while the placeholder outside them is still kept.
+	checkStringContains(t, output, "write to \\fB<name>\\fR or <other>")
+	checkStringOmits(t, output, "\\<name\\>")
 }
 
 func BenchmarkGenManToFile(b *testing.B) {
