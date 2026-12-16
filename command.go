@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	flag "github.com/spf13/pflag"
@@ -1226,9 +1227,41 @@ func (c *Command) InitDefaultHelpFlag() {
 		} else {
 			usage += name
 		}
-		c.Flags().BoolP(helpFlagName, "h", false, usage)
+		c.Flags().AddFlag(&flag.Flag{
+			Name:        helpFlagName,
+			Shorthand:   "h",
+			Usage:       usage,
+			Value:       newHelpFlagValue(),
+			DefValue:    "false",
+			NoOptDefVal: "true",
+		})
 		_ = c.Flags().SetAnnotation(helpFlagName, FlagSetByCobraAnnotation, []string{"true"})
 	}
+}
+
+// helpFlagValue implements the semantics of a boolean flag without causing
+// help flags to have the "[=true|false]" usage hint introduced in pflag 1.1.0.
+type helpFlagValue struct{ value bool }
+
+func newHelpFlagValue() *helpFlagValue {
+	return &helpFlagValue{}
+}
+
+func (v *helpFlagValue) String() string {
+	return strconv.FormatBool(v.value)
+}
+
+func (v *helpFlagValue) Set(s string) error {
+	parsed, err := strconv.ParseBool(s)
+	if err != nil {
+		return err
+	}
+	v.value = parsed
+	return nil
+}
+
+func (v *helpFlagValue) Type() string {
+	return "bool"
 }
 
 // InitDefaultVersionFlag adds default version flag to c.
