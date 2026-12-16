@@ -364,23 +364,24 @@ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCo
 	// could fail due to an invalid value (incomplete) for the flag.
 	flag, finalArgs, toComplete, flagErr := checkIfFlagCompletion(finalCmd, finalArgs, toComplete)
 
-	// Check if interspersed is false or -- was set on a previous arg.
-	// This works by counting the arguments. Normally -- is not counted as arg but
-	// if -- was already set or interspersed is false and there is already one arg then
-	// the extra added -- is counted as arg.
-	flagCompletion := true
-	_ = finalCmd.ParseFlags(append(finalArgs, "--"))
-	newArgCount := finalCmd.Flags().NArg()
-
 	// Parse the flags early so we can check if required flags are set
 	if err = finalCmd.ParseFlags(finalArgs); err != nil {
 		return finalCmd, []Completion{}, ShellCompDirectiveDefault, fmt.Errorf("Error while parsing flags from args %v: %s", finalArgs, err.Error())
 	}
 
-	realArgCount := finalCmd.Flags().NArg()
-	if newArgCount > realArgCount {
-		// don't do flag completion (see above)
-		flagCompletion = false
+	// Check if interspersed is false or -- was set on a previous arg without
+	// re-parsing the full args (which would duplicate array/slice/count flags).
+	flagCompletion := true
+	if !finalCmd.DisableFlagParsing {
+		if finalCmd.Flags().ArgsLenAtDash() >= 0 {
+			flagCompletion = false
+		} else if finalCmd.Flags().NArg() > 0 {
+			savedArgs := append([]string(nil), finalCmd.Flags().Args()...)
+			if err := finalCmd.Flags().Parse([]string{"pos", "--"}); err == nil && finalCmd.Flags().NArg() == 2 {
+				flagCompletion = false
+			}
+			_ = finalCmd.Flags().Parse(savedArgs)
+		}
 	}
 	// Error while attempting to parse flags
 	if flagErr != nil {

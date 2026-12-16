@@ -4127,3 +4127,77 @@ func TestCompletionDoesNotMutateOsArgs(t *testing.T) {
 		t.Errorf("os.Args[2] was mutated: expected %q, got %q", "x", os.Args[2])
 	}
 }
+
+func TestCompletionParsesRepeatableFlagsOnce(t *testing.T) {
+	newCmd := func(interspersed bool) (*Command, *[]string, *[]string, *int) {
+		var tags []string
+		var items []string
+		var verbose int
+		cmd := &Command{
+			Use: "app",
+			Run: emptyRun,
+			ValidArgsFunction: func(c *Command, args []string, toComplete string) ([]Completion, ShellCompDirective) {
+				return []Completion{fmt.Sprintf("tags=%q items=%q verbose=%d args=%q", tags, items, verbose, args)}, ShellCompDirectiveNoFileComp
+			},
+		}
+		cmd.Flags().SetInterspersed(interspersed)
+		cmd.Flags().StringArrayVar(&tags, "tag", nil, "tag")
+		cmd.Flags().StringSliceVar(&items, "item", nil, "item")
+		cmd.Flags().CountVarP(&verbose, "verbose", "v", "verbosity")
+		_ = cmd.RegisterFlagCompletionFunc("tag", func(c *Command, args []string, toComplete string) ([]Completion, ShellCompDirective) {
+			return []Completion{fmt.Sprintf("flag-tags=%q items=%q verbose=%d", tags, items, verbose)}, ShellCompDirectiveNoFileComp
+		})
+		return cmd, &tags, &items, &verbose
+	}
+
+	t.Run("ValidArgsFunction", func(t *testing.T) {
+		cmd, _, _, _ := newCmd(true)
+		output, err := executeCommand(cmd, ShellCompNoDescRequestCmd, "--tag", "one", "--item", "a,b", "-v", "")
+		if err != nil {
+			t.Fatalf("Unexpected error: %v", err)
+		}
+		expected := strings.Join([]string{
+			`tags=["one"] items=["a" "b"] verbose=1 args=[]`,
+			":4",
+			"Completion ended with directive: ShellCompDirectiveNoFileComp",
+			"",
+		}, "\n")
+		if output != expected {
+			t.Errorf("expected: %q, got: %q", expected, output)
+		}
+	})
+
+	t.Run("RegisterFlagCompletionFunc", func(t *testing.T) {
+		cmd, _, _, _ := newCmd(true)
+		output, err := executeCommand(cmd, ShellCompNoDescRequestCmd, "--tag", "one", "-vv", "--tag", "")
+		if err != nil {
+			t.Fatalf("Unexpected error: %v", err)
+		}
+		expected := strings.Join([]string{
+			`flag-tags=["one"] items=[] verbose=2`,
+			":4",
+			"Completion ended with directive: ShellCompDirectiveNoFileComp",
+			"",
+		}, "\n")
+		if output != expected {
+			t.Errorf("expected: %q, got: %q", expected, output)
+		}
+	})
+
+	t.Run("non-interspersed positional stops flag completion without double parse", func(t *testing.T) {
+		cmd, _, _, _ := newCmd(false)
+		output, err := executeCommand(cmd, ShellCompNoDescRequestCmd, "-v", "pos1", "--tag", "ignored", "-")
+		if err != nil {
+			t.Fatalf("Unexpected error: %v", err)
+		}
+		expected := strings.Join([]string{
+			`tags=[] items=[] verbose=1 args=["pos1" "--tag" "ignored"]`,
+			":4",
+			"Completion ended with directive: ShellCompDirectiveNoFileComp",
+			"",
+		}, "\n")
+		if output != expected {
+			t.Errorf("expected: %q, got: %q", expected, output)
+		}
+	})
+}
