@@ -53,12 +53,12 @@ type cmdDoc struct {
 // subcmds, `sub` and `sub-third`, and `sub` has a subcommand called `third`
 // it is undefined which help output will be in the file `cmd-sub-third.1`.
 func GenYamlTree(cmd *cobra.Command, dir string) error {
-	identity := func(s string) string { return s }
 	emptyStr := func(s string) string { return "" }
-	return GenYamlTreeCustom(cmd, dir, emptyStr, identity)
+	return GenYamlTreeCustom(cmd, dir, emptyStr, nil)
 }
 
-// GenYamlTreeCustom creates yaml structured ref files.
+// GenYamlTreeCustom creates yaml structured ref files. If linkHandler is nil,
+// see_also entries use the plain command path format described on GenYamlCustom.
 func GenYamlTreeCustom(cmd *cobra.Command, dir string, filePrepender, linkHandler func(string) string) error {
 	for _, c := range cmd.Commands() {
 		if !c.IsAvailableCommand() || c.IsAdditionalHelpTopicCommand() {
@@ -88,10 +88,14 @@ func GenYamlTreeCustom(cmd *cobra.Command, dir string, filePrepender, linkHandle
 
 // GenYaml creates yaml output.
 func GenYaml(cmd *cobra.Command, w io.Writer) error {
-	return GenYamlCustom(cmd, w, func(s string) string { return s })
+	return GenYamlCustom(cmd, w, nil)
 }
 
 // GenYamlCustom creates custom yaml output.
+// A non-nil linkHandler receives the YAML filename of each see_also target
+// (for example "root_child.yaml") and returns the link to render. When
+// linkHandler is nil, see_also entries keep the plain "<command path> - <short>"
+// format used by the plain generators GenYaml and GenYamlTree.
 func GenYamlCustom(cmd *cobra.Command, w io.Writer, linkHandler func(string) string) error {
 	cmd.InitDefaultHelpCmd()
 	cmd.InitDefaultHelpFlag()
@@ -123,9 +127,7 @@ func GenYamlCustom(cmd *cobra.Command, w io.Writer, linkHandler func(string) str
 		result := []string{}
 		if cmd.HasParent() {
 			parent := cmd.Parent()
-			pname := parent.CommandPath()
-			link := strings.ReplaceAll(pname, " ", "_") + yamlExtension
-			result = append(result, linkHandler(link)+" - "+parent.Short)
+			result = append(result, seeAlsoEntry(parent, linkHandler))
 		}
 		children := cmd.Commands()
 		sort.Sort(byName(children))
@@ -133,9 +135,7 @@ func GenYamlCustom(cmd *cobra.Command, w io.Writer, linkHandler func(string) str
 			if !child.IsAvailableCommand() || child.IsAdditionalHelpTopicCommand() {
 				continue
 			}
-			cname := child.CommandPath()
-			link := strings.ReplaceAll(cname, " ", "_") + yamlExtension
-			result = append(result, linkHandler(link)+" - "+child.Short)
+			result = append(result, seeAlsoEntry(child, linkHandler))
 		}
 		yamlDoc.SeeAlso = result
 	}
@@ -150,6 +150,17 @@ func GenYamlCustom(cmd *cobra.Command, w io.Writer, linkHandler func(string) str
 		return err
 	}
 	return nil
+}
+
+// seeAlsoEntry renders a see_also entry for cmd. A nil linkHandler keeps the
+// historical "<command path> - <short>" format for the plain generators, while
+// a custom handler receives the target's YAML filename.
+func seeAlsoEntry(cmd *cobra.Command, linkHandler func(string) string) string {
+	if linkHandler == nil {
+		return cmd.CommandPath() + " - " + cmd.Short
+	}
+	link := strings.ReplaceAll(cmd.CommandPath(), " ", "_") + yamlExtension
+	return linkHandler(link) + " - " + cmd.Short
 }
 
 func genFlagResult(flags *pflag.FlagSet) []cmdOption {
