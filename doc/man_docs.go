@@ -146,9 +146,11 @@ func fillHeader(header *GenManHeader, name string, disableAutoGen bool) error {
 // Text between backticks is left alone: inside a markdown code span
 // the angle brackets are already literal, and escaping them would
 // print the backslashes. pflag uses backticks to name a flag's value,
-// so this shows up in real usage strings.
+// so this shows up in real usage strings. Brackets that are already
+// escaped are left alone too, so text escaped by hand as a workaround
+// does not gain a second backslash that cancels the first.
 func escapeManText(s string) string {
-	r := strings.NewReplacer("<", `\<`, ">", `\>`)
+	r := strings.NewReplacer(`\<`, `\<`, `\>`, `\>`, "<", `\<`, ">", `\>`)
 	var b strings.Builder
 	for {
 		open := strings.IndexByte(s, '`')
