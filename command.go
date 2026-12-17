@@ -26,6 +26,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	flag "github.com/spf13/pflag"
 )
@@ -750,6 +752,99 @@ Loop:
 func isFlagArg(arg string) bool {
 	return ((len(arg) >= 3 && arg[0:2] == "--") ||
 		(len(arg) >= 2 && arg[0] == '-' && arg[1] != '-'))
+}
+
+// isWhitespaceFlagArg reports whether arg starts with one or two dashes
+// followed by whitespace. Such an argument cannot be a valid flag, so it must
+// be passed through to the command as a positional argument instead of being
+// handed to pflag, which would otherwise try to parse the character after the
+// whitespace as a shorthand flag.
+func isWhitespaceFlagArg(arg string) bool {
+	if len(arg) < 2 || arg[0] != '-' {
+		return false
+	}
+	rest := arg[1:]
+	if strings.HasPrefix(rest, "-") {
+		rest = rest[1:]
+	}
+	if rest == "" {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(rest)
+	return unicode.IsSpace(r)
+}
+
+// flagConsumesNextArg reports whether arg is a flag that takes its value from
+// the following argument (no "=" and no NoOptDefVal). Such an argument must not
+// be shielded, because pflag consumes it as the flag's value rather than
+// parsing it as a flag.
+func flagConsumesNextArg(arg string, fs *flag.FlagSet) bool {
+	switch {
+	case strings.HasPrefix(arg, "--") && len(arg) > 2:
+		if strings.Contains(arg, "=") {
+			return false
+		}
+		f := fs.Lookup(arg[2:])
+		return f != nil && f.NoOptDefVal == ""
+	case len(arg) > 1 && arg[0] == '-' && arg[1] != '-':
+		shorthands := arg[1:]
+		if strings.Contains(shorthands, "=") {
+			return false
+		}
+		for i := 0; i < len(shorthands); i++ {
+			f := fs.ShorthandLookup(shorthands[i : i+1])
+			if f == nil {
+				return false
+			}
+			if f.NoOptDefVal != "" {
+				continue
+			}
+			// The rest of this argument is the value, unless this flag is its last character.
+			return i == len(shorthands)-1
+		}
+		return false
+	}
+	return false
+}
+
+// shieldWhitespaceFlagArgs replaces arguments that start with a dash followed
+// by whitespace with placeholders so pflag treats them as positional
+// arguments. Arguments consumed as the value of the preceding flag are left
+// untouched. The returned map can be used to restore the original arguments.
+func shieldWhitespaceFlagArgs(args []string, fs *flag.FlagSet) ([]string, map[string]string) {
+	var shielded []string
+	var originals map[string]string
+	consumedByFlag := false
+	for i, arg := range args {
+		if arg == "--" && !consumedByFlag {
+			// Everything after "--" is positional; pflag needs no shielding there.
+			shielded = append(shielded, args[i:]...)
+			break
+		}
+		if !consumedByFlag && isWhitespaceFlagArg(arg) {
+			if originals == nil {
+				originals = make(map[string]string)
+			}
+			placeholder := fmt.Sprintf("\x00cobra-positional-%d\x00", i)
+			originals[placeholder] = arg
+			shielded = append(shielded, placeholder)
+			consumedByFlag = false
+			continue
+		}
+		shielded = append(shielded, arg)
+		consumedByFlag = !consumedByFlag && flagConsumesNextArg(arg, fs)
+	}
+	return shielded, originals
+}
+
+// restoreShieldedArgs puts the original arguments back after flag parsing.
+func restoreShieldedArgs(fs *flag.FlagSet, originals map[string]string) {
+	args := fs.Args()
+	for i, arg := range args {
+		if original, ok := originals[arg]; ok {
+			args[i] = original
+		}
+	}
 }
 
 // Find the target command given the args and command tree
@@ -1879,7 +1974,11 @@ func (c *Command) ParseFlags(args []string) error {
 	// do it here after merging all flags and just before parse
 	c.Flags().ParseErrorsAllowlist = flag.ParseErrorsAllowlist(c.FParseErrWhitelist)
 
-	err := c.Flags().Parse(args)
+	shielded, originals := shieldWhitespaceFlagArgs(args, c.Flags())
+	err := c.Flags().Parse(shielded)
+	if len(originals) > 0 {
+		restoreShieldedArgs(c.Flags(), originals)
+	}
 	// Print warnings if they occurred (e.g. deprecated flag messages).
 	if c.flagErrorBuf.Len()-beforeErrorBufLen > 0 && err == nil {
 		c.Print(c.flagErrorBuf.String())
