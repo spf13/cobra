@@ -963,6 +963,73 @@ func TestHelpCommandExecutedOnChild(t *testing.T) {
 	checkStringContains(t, output, childCmd.Long)
 }
 
+func TestHelpCommandWithUnknownTopicSuggests(t *testing.T) {
+	rootCmd := &Command{Use: "root", Run: emptyRun}
+	rootCmd.AddCommand(&Command{Use: "deploy", Run: emptyRun})
+	rootCmd.AddCommand(&Command{Use: "status", Run: emptyRun})
+
+	output, err := executeCommand(rootCmd, "help", "deplo")
+	if err != nil {
+		t.Errorf("Unexpected error: %v", err)
+	}
+
+	checkStringContains(t, output, "Unknown help topic [`deplo`]")
+	checkStringContains(t, output, "Did you mean this?\n\tdeploy\n")
+}
+
+func TestHelpCommandWithUnknownNestedTopicKeepsParentHelp(t *testing.T) {
+	rootCmd := &Command{Use: "root", Run: emptyRun}
+	subCmd := &Command{Use: "sub", Run: emptyRun}
+	subCmd.AddCommand(&Command{Use: "install", Run: emptyRun})
+	rootCmd.AddCommand(subCmd)
+	rootCmd.AddCommand(&Command{Use: "uninstall", Run: emptyRun})
+
+	// Find resolves `help sub instal` to `sub` without an error, so the
+	// existing behavior (showing `sub`'s help) must stay unchanged.
+	output, err := executeCommand(rootCmd, "help", "sub", "instal")
+	if err != nil {
+		t.Errorf("Unexpected error: %v", err)
+	}
+
+	checkStringContains(t, output, "root sub [command]")
+	if strings.Contains(output, "Unknown help topic") {
+		t.Errorf("A resolvable parent must keep showing its help:\n%s", output)
+	}
+	if strings.Contains(output, "Did you mean this?") {
+		t.Errorf("Unexpected suggestions on a resolved topic:\n%s", output)
+	}
+}
+
+func TestHelpCommandWithUnknownTopicWithoutSuggestions(t *testing.T) {
+	rootCmd := &Command{Use: "root", Run: emptyRun}
+	rootCmd.AddCommand(&Command{Use: "child", Run: emptyRun})
+
+	output, err := executeCommand(rootCmd, "help", "zzzzzz")
+	if err != nil {
+		t.Errorf("Unexpected error: %v", err)
+	}
+
+	checkStringContains(t, output, "Unknown help topic [`zzzzzz`]")
+	if strings.Contains(output, "Did you mean this?") {
+		t.Errorf("Unexpected suggestions for an unrelated topic:\n%s", output)
+	}
+}
+
+func TestHelpCommandWithUnknownTopicSuggestionsDisabled(t *testing.T) {
+	rootCmd := &Command{Use: "root", Run: emptyRun, DisableSuggestions: true}
+	rootCmd.AddCommand(&Command{Use: "deploy", Run: emptyRun})
+
+	output, err := executeCommand(rootCmd, "help", "deplo")
+	if err != nil {
+		t.Errorf("Unexpected error: %v", err)
+	}
+
+	checkStringContains(t, output, "Unknown help topic [`deplo`]")
+	if strings.Contains(output, "Did you mean this?") {
+		t.Errorf("DisableSuggestions must be honored for help topics:\n%s", output)
+	}
+}
+
 func TestHelpCommandExecutedOnChildWithFlagThatShadowsParentFlag(t *testing.T) {
 	parent := &Command{Use: "parent", Run: emptyRun}
 	child := &Command{Use: "child", Run: emptyRun}
