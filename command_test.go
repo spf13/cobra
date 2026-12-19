@@ -2651,6 +2651,54 @@ func TestSetContextPreRun(t *testing.T) {
 	}
 }
 
+type recordingFlagValue struct {
+	values []string
+}
+
+func (v *recordingFlagValue) String() string {
+	return strings.Join(v.values, ",")
+}
+
+func (v *recordingFlagValue) Set(value string) error {
+	v.values = append(v.values, value)
+	return nil
+}
+
+func (v *recordingFlagValue) Type() string {
+	return "recording"
+}
+
+func TestWhitespaceAfterDashAsNonStringFlagValue(t *testing.T) {
+	var gotTags []string
+	var gotArr []string
+	custom := &recordingFlagValue{}
+	var gotName string
+	child := &Command{Use: "child", Run: emptyRun}
+	child.Flags().StringSliceVar(&gotTags, "tags", nil, "tags flag")
+	child.Flags().StringArrayVar(&gotArr, "arr", nil, "arr flag")
+	child.Flags().Var(custom, "custom", "custom flag")
+	child.Flags().StringVarP(&gotName, "name", "n", "", "name flag")
+	root := &Command{Use: "root", SilenceErrors: true, SilenceUsage: true}
+	root.AddCommand(child)
+
+	_, _, err := executeCommandC(root, "child", "--tags", "- http", "--arr", "a", "--arr", "- http", "--custom", "- http", "-n", "- http")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if want := []string{"- http"}; !reflect.DeepEqual(gotTags, want) {
+		t.Errorf("expected tags %q, got %q", want, gotTags)
+	}
+	if want := []string{"a", "- http"}; !reflect.DeepEqual(gotArr, want) {
+		t.Errorf("expected arr %q, got %q", want, gotArr)
+	}
+	if want := []string{"- http"}; !reflect.DeepEqual(custom.values, want) {
+		t.Errorf("expected custom values %q, got %q", want, custom.values)
+	}
+	if gotName != "- http" {
+		t.Errorf("expected name %q, got %q", "- http", gotName)
+	}
+}
+
 func TestSetContextPreRunOverwrite(t *testing.T) {
 	type key struct{}
 	val := "blah"
@@ -2669,6 +2717,75 @@ func TestSetContextPreRunOverwrite(t *testing.T) {
 	err := root.ExecuteContext(context.Background())
 	if err != nil {
 		t.Error(err)
+	}
+}
+
+func TestWhitespaceAfterDashIsPositionalArgument(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		arg  string
+	}{
+		{"short dash", "- http"},
+		{"long dash", "-- http"},
+		{"tab", "-\thttp"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotArgs []string
+			child := &Command{
+				Use: "child",
+				Run: func(_ *Command, args []string) { gotArgs = args },
+			}
+			root := &Command{Use: "root"}
+			root.AddCommand(child)
+
+			_, output, err := executeCommandC(root, "child", tc.arg)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if output != "" {
+				t.Errorf("unexpected output: %q", output)
+			}
+			if !reflect.DeepEqual(gotArgs, []string{tc.arg}) {
+				t.Errorf("expected args %q, got %q", []string{tc.arg}, gotArgs)
+			}
+		})
+	}
+}
+
+func TestWhitespaceAfterDashWithOtherFlags(t *testing.T) {
+	var gotArgs []string
+	var gotName string
+	child := &Command{
+		Use: "child",
+		Run: func(_ *Command, args []string) { gotArgs = args },
+	}
+	child.Flags().StringVar(&gotName, "name", "", "name flag")
+	root := &Command{Use: "root"}
+	root.AddCommand(child)
+
+	if _, _, err := executeCommandC(root, "child", "- http", "--name=value", "tail"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if want := []string{"- http", "tail"}; !reflect.DeepEqual(gotArgs, want) {
+		t.Errorf("expected args %q, got %q", want, gotArgs)
+	}
+	if gotName != "value" {
+		t.Errorf("expected name %q, got %q", "value", gotName)
+	}
+}
+
+func TestWhitespaceAfterDashAsFlagValue(t *testing.T) {
+	var gotName string
+	child := &Command{Use: "child", Run: emptyRun}
+	child.Flags().StringVar(&gotName, "name", "", "name flag")
+	root := &Command{Use: "root"}
+	root.AddCommand(child)
+
+	if _, _, err := executeCommandC(root, "child", "--name", "- http"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gotName != "- http" {
+		t.Errorf("expected name %q, got %q", "- http", gotName)
 	}
 }
 
