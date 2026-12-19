@@ -31,3 +31,20 @@ func TestPwshCompletionNoActiveHelp(t *testing.T) {
 	activeHelpVar := activeHelpEnvVar(c.Name())
 	check(t, output, fmt.Sprintf("${env:%s}=0", activeHelpVar))
 }
+
+func TestPwshCompletionRedirectsStderrInsideCommand(t *testing.T) {
+	c := &Command{Use: "c", Run: emptyRun}
+
+	buf := new(bytes.Buffer)
+	assertNoErr(t, c.GenPowerShellCompletion(buf))
+	output := buf.String()
+
+	// The stderr redirection must be part of the evaluated command string.
+	// A redirection applied to Invoke-Expression itself does not affect the
+	// native command it spawns, so that command's stderr leaks onto the
+	// console (e.g. the "Completion ended with directive" info line that
+	// __complete prints on stderr).
+	check(t, output, `("$RequestComp" + ' 2>$null')`)
+	checkOmit(t, output, `"$RequestComp" 2>&1 | Out-Null`)
+	checkNumOccurrences(t, output, "2>$null", 1)
+}
