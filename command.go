@@ -1294,6 +1294,18 @@ Simply type ` + c.DisplayName() + ` help [path to command] for full details.`,
 				cmd, _, e := c.Root().Find(args)
 				if cmd == nil || e != nil {
 					c.Printf("Unknown help topic %#q\n", args)
+					if len(args) > 0 {
+						// Find only fails on an unknown first token at the root
+						// (legacyArgs), so suggest for that token exactly like
+						// the unknown-command error does. Fall back to the root,
+						// as ValidArgsFunction above does, if Find returns no
+						// command.
+						suggestFrom := cmd
+						if suggestFrom == nil {
+							suggestFrom = c.Root()
+						}
+						c.Print(suggestFrom.findSuggestions(args[0]))
+					}
 					CheckErr(c.Root().Usage())
 				} else {
 					// FLow the context down to be used in help text
