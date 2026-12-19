@@ -179,11 +179,40 @@ func escapeManText(s string) string {
 	}
 }
 
+// containsMarkdown reports whether s appears to use markdown constructs
+// such as links, emphasis, headings, lists or code spans. It is
+// deliberately conservative: a false positive only means the text is
+// left as written, which is how Long was always treated.
+func containsMarkdown(s string) bool {
+	for _, marker := range []string{"](", "**", "__", "~~", "<http://", "<https://", "</"} {
+		if strings.Contains(s, marker) {
+			return true
+		}
+	}
+	if strings.Count(s, "`") >= 2 || strings.Count(s, "*") >= 2 {
+		return true
+	}
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimLeft(line, " \t")
+		for _, prefix := range []string{"# ", "## ", "- ", "* ", "+ ", "> "} {
+			if strings.HasPrefix(line, prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func manPreamble(buf io.StringWriter, header *GenManHeader, cmd *cobra.Command, dashedName string) {
 	description := cmd.Long
 	if len(description) == 0 {
 		// Short is plain text, unlike Long which may contain markdown.
 		description = escapeManText(cmd.Short)
+	} else if !containsMarkdown(description) {
+		// Most Long values are plain text too, so escape them the same
+		// way. A Long that deliberately uses markdown is left as
+		// written, and placeholders in it still need manual escaping.
+		description = escapeManText(description)
 	}
 
 	cobra.WriteStringAndCheck(buf, fmt.Sprintf(`%% "%s" "%s" "%s" "%s" "%s"
