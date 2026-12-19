@@ -132,3 +132,28 @@ func TestGenYamlDocOmitsOptionsWhenAllFlagsHidden(t *testing.T) {
 
 	checkStringOmits(t, buf.String(), "options:")
 }
+
+func TestGenYamlDocOmitsInheritedOptionsWhenAllParentFlagsHiddenOrDeprecated(t *testing.T) {
+	parent := &cobra.Command{Use: "app", Run: emptyRun}
+	child := &cobra.Command{Use: "sub", Run: emptyRun}
+	parent.AddCommand(child)
+
+	parent.PersistentFlags().String("internal-token", "", "secret internal flag")
+	parent.PersistentFlags().String("old", "", "old flag")
+	assertNoErr(t, parent.PersistentFlags().MarkHidden("internal-token"))
+	assertNoErr(t, parent.PersistentFlags().MarkDeprecated("old", "use --new"))
+	parent.InitDefaultHelpFlag()
+	assertNoErr(t, parent.Flags().MarkHidden("help"))
+	child.InitDefaultHelpFlag()
+	assertNoErr(t, child.Flags().MarkHidden("help"))
+
+	buf := new(bytes.Buffer)
+	if err := GenYaml(child, buf); err != nil {
+		t.Fatal(err)
+	}
+	output := buf.String()
+
+	checkStringOmits(t, output, "inherited_options:")
+	checkStringOmits(t, output, "internal-token")
+	checkStringOmits(t, output, "old")
+}
