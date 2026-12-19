@@ -2400,6 +2400,70 @@ func TestTraverseWithBadChildFlag(t *testing.T) {
 	}
 }
 
+// The `--` delimiter ends command discovery on the traversal path too, so a positional
+// argument that happens to name a subcommand stays a positional argument.
+// Related to https://github.com/spf13/cobra/issues/2528.
+func TestTraverseWithDoubleDash(t *testing.T) {
+	rootCmd := &Command{Use: "root", TraverseChildren: true}
+	rootCmd.Flags().String("str", "", "")
+
+	childCmd := &Command{Use: "child"}
+	rootCmd.AddCommand(childCmd)
+
+	c, args, err := rootCmd.Traverse([]string{"--str", "ok", "--", "literal", "child"})
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	if c.Name() != rootCmd.Name() {
+		t.Errorf("Expected command: %q, got: %q", rootCmd.Name(), c.Name())
+	}
+	want := []string{"--", "literal", "child"}
+	if len(args) != len(want) {
+		t.Fatalf("Expected args: %q, got: %q", want, args)
+	}
+	for i := range want {
+		if args[i] != want[i] {
+			t.Errorf("Expected args: %q, got: %q", want, args)
+			break
+		}
+	}
+	if str, _ := rootCmd.Flags().GetString("str"); str != "ok" {
+		t.Errorf("Expected the flag before the delimiter to be parsed, got: %q", str)
+	}
+}
+
+// The same case run through Execute: the root handler runs, with both tokens as its
+// positional arguments, and the subcommand of that name is never called.
+func TestTraverseWithDoubleDashExecutesRoot(t *testing.T) {
+	var ran []string
+	rootCmd := &Command{
+		Use:              "root",
+		TraverseChildren: true,
+		Args:             ArbitraryArgs,
+		Run: func(_ *Command, args []string) {
+			ran = append(ran, "root")
+			ran = append(ran, args...)
+		},
+	}
+	rootCmd.AddCommand(&Command{Use: "child", Run: func(*Command, []string) {
+		ran = append(ran, "child")
+	}})
+
+	_, err := executeCommand(rootCmd, "--", "literal", "child")
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	want := []string{"root", "literal", "child"}
+	if len(ran) != len(want) {
+		t.Fatalf("Expected the root handler with %q, got: %q", want[1:], ran)
+	}
+	for i := range want {
+		if ran[i] != want[i] {
+			t.Fatalf("Expected the root handler with %q, got: %q", want[1:], ran)
+		}
+	}
+}
+
 func TestTraverseWithTwoSubcommands(t *testing.T) {
 	rootCmd := &Command{Use: "root", TraverseChildren: true}
 
