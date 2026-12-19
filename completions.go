@@ -325,10 +325,11 @@ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCo
 	var finalCmd *Command
 	var finalArgs []string
 	var err error
+	var occurrences flagOccurrences
 	// Find the real command for which completion must be performed
 	// check if we need to traverse here to parse local flags on parent commands
 	if c.Root().TraverseChildren {
-		finalCmd, finalArgs, err = c.Root().Traverse(trimmedArgs)
+		finalCmd, finalArgs, err = c.Root().traverse(trimmedArgs, &occurrences)
 	} else {
 		// For Root commands that don't specify any value for their Args fields, when we call
 		// Find(), if those Root commands don't have any sub-commands, they will accept arguments.
@@ -369,11 +370,12 @@ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCo
 	// if -- was already set or interspersed is false and there is already one arg then
 	// the extra added -- is counted as arg.
 	flagCompletion := true
+	// Use a separate occurrence count for this probe with a synthetic --.
 	_ = finalCmd.ParseFlags(append(finalArgs, "--"))
 	newArgCount := finalCmd.Flags().NArg()
 
 	// Parse the flags early so we can check if required flags are set
-	if err = finalCmd.ParseFlags(finalArgs); err != nil {
+	if err = finalCmd.parseFlags(finalArgs, &occurrences); err != nil {
 		return finalCmd, []Completion{}, ShellCompDirectiveDefault, fmt.Errorf("Error while parsing flags from args %v: %s", finalArgs, err.Error())
 	}
 
@@ -445,6 +447,9 @@ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCo
 		// If we have not found any required flags, only then can we show regular flags
 		if len(completions) == 0 {
 			doCompleteFlags := func(flag *pflag.Flag) {
+				if _, seen := occurrences.seen[flag]; seen {
+					return
+				}
 				_, acceptsMultiple := flag.Value.(SliceValue)
 				acceptsMultiple = acceptsMultiple ||
 					strings.Contains(flag.Value.Type(), "Slice") ||
