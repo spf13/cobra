@@ -218,6 +218,7 @@ func TestGenManAngleBrackets(t *testing.T) {
 	cmd := &cobra.Command{
 		Use:   "copy [<remote>:]<instance>",
 		Short: "Copy an <instance>",
+		Long:  "Copy an <instance> from <source> into <destination>.",
 		Run:   emptyRun,
 	}
 	cmd.Flags().String("target", "<default>", "target <name>")
@@ -241,6 +242,23 @@ func TestGenManAngleBrackets(t *testing.T) {
 	// Already escaped brackets keep their placeholder instead of
 	// gaining a second backslash that cancels the first.
 	checkStringContains(t, output, "copy <name> and <other>")
+	// A plain text Long is escaped like Short, so its placeholders
+	// survive in the DESCRIPTION section.
+	checkStringContains(t, output, "Copy an <instance> from <source> into <destination>")
+
+	// A Long that uses markdown is left as written, so its link still
+	// renders; placeholders in such a Long need manual escaping.
+	mdCmd := &cobra.Command{
+		Use:   "copy",
+		Short: "Copy",
+		Long:  "See [the docs](https://example.com) before copying.",
+		Run:   emptyRun,
+	}
+	buf.Reset()
+	if err := GenMan(mdCmd, &GenManHeader{Section: "1"}, buf); err != nil {
+		t.Fatal(err)
+	}
+	checkStringContains(t, buf.String(), "See the docs\n\\[la]https://example.com\\[ra] before copying.")
 }
 
 func BenchmarkGenManToFile(b *testing.B) {
