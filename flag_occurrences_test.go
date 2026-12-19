@@ -144,3 +144,31 @@ func TestNonRepeatableFlagInitializesGoFlags(t *testing.T) {
 		t.Fatalf("Go flag state = (%v, %q)", goFlags.Parsed(), *value)
 	}
 }
+
+func TestNonRepeatableSliceFlagNameCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{"first use after programmatic set", nil, true},
+		{"long name", []string{"--tag=a"}, false},
+		{"shorthand before child", []string{"-t", "a", "child"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := &Command{Use: "app", Run: emptyRun, TraverseChildren: true}
+			root.PersistentFlags().StringSliceP("tag", "t", nil, "tag")
+			root.PersistentFlags().StringSlice("target", nil, "target")
+			assertNoErr(t, root.MarkFlagNonRepeatable("tag"))
+			assertNoErr(t, root.PersistentFlags().Set("tag", "default"))
+			root.AddCommand(&Command{Use: "child", Run: emptyRun})
+
+			args := append([]string{ShellCompNoDescRequestCmd}, tc.args...)
+			out, err := executeCommand(root, append(args, "--target=a", "--ta")...)
+			assertNoErr(t, err)
+			if strings.Contains(out, "--tag\n") != tc.want || !strings.Contains(out, "--target\n") {
+				t.Fatalf("unexpected flag completions: %q", out)
+			}
+		})
+	}
+}

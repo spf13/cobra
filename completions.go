@@ -447,6 +447,9 @@ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCo
 		// If we have not found any required flags, only then can we show regular flags
 		if len(completions) == 0 {
 			doCompleteFlags := func(flag *pflag.Flag) {
+				if _, seen := occurrences.seen[flag]; seen {
+					return
+				}
 				_, acceptsMultiple := flag.Value.(SliceValue)
 				acceptsMultiple = acceptsMultiple ||
 					strings.Contains(flag.Value.Type(), "Slice") ||
