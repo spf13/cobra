@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -38,7 +39,26 @@ func TestGenYamlDoc(t *testing.T) {
 	checkStringContains(t, output, "rootflag")
 	checkStringContains(t, output, rootCmd.Short)
 	checkStringContains(t, output, echoSubCmd.Short)
+	// The plain generator keeps the historical command-path format for see_also
+	// entries instead of linking to the generated YAML filenames.
 	checkStringContains(t, output, fmt.Sprintf("- %s - %s", echoSubCmd.CommandPath(), echoSubCmd.Short))
+	checkStringContains(t, output, fmt.Sprintf("- %s - %s", rootCmd.CommandPath(), rootCmd.Short))
+	checkStringOmits(t, output, strings.ReplaceAll(echoSubCmd.CommandPath(), " ", "_")+yamlExtension)
+}
+
+func TestGenYamlCustomLinkHandler(t *testing.T) {
+	buf := new(bytes.Buffer)
+	linkHandler := func(name string) string {
+		return "/reference/" + name
+	}
+	if err := GenYamlCustom(echoCmd, buf, linkHandler); err != nil {
+		t.Fatal(err)
+	}
+	output := buf.String()
+
+	checkStringContains(t, output, fmt.Sprintf("- /reference/%s.yaml - %s", strings.ReplaceAll(echoSubCmd.CommandPath(), " ", "_"), echoSubCmd.Short))
+	checkStringContains(t, output, fmt.Sprintf("- /reference/%s.yaml - %s", strings.ReplaceAll(rootCmd.CommandPath(), " ", "_"), rootCmd.Short))
+	checkStringOmits(t, output, fmt.Sprintf("- %s - %s", echoSubCmd.CommandPath(), echoSubCmd.Short))
 }
 
 func TestGenYamlNoTag(t *testing.T) {
@@ -70,6 +90,35 @@ func TestGenYamlTree(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(tmpdir, "do.yaml")); err != nil {
 		t.Fatalf("Expected file 'do.yaml' to exist")
 	}
+}
+
+func TestGenYamlTreeSeeAlso(t *testing.T) {
+	parent := &cobra.Command{Use: "parent", Short: "Parent short description"}
+	child := &cobra.Command{Use: "child", Short: "Child short description", Run: emptyRun}
+	parent.AddCommand(child)
+
+	tmpdir, err := os.MkdirTemp("", "test-gen-yaml-tree-see-also")
+	if err != nil {
+		t.Fatalf("Failed to create tmpdir: %s", err.Error())
+	}
+	defer os.RemoveAll(tmpdir)
+
+	if err := GenYamlTree(parent, tmpdir); err != nil {
+		t.Fatalf("GenYamlTree failed: %s", err.Error())
+	}
+
+	parentDoc, err := os.ReadFile(filepath.Join(tmpdir, "parent.yaml"))
+	if err != nil {
+		t.Fatalf("Expected file 'parent.yaml' to exist: %s", err.Error())
+	}
+	checkStringContains(t, string(parentDoc), fmt.Sprintf("- %s - %s", child.CommandPath(), child.Short))
+
+	childDoc, err := os.ReadFile(filepath.Join(tmpdir, "parent_child.yaml"))
+	if err != nil {
+		t.Fatalf("Expected file 'parent_child.yaml' to exist: %s", err.Error())
+	}
+	checkStringContains(t, string(childDoc), fmt.Sprintf("- %s - %s", parent.CommandPath(), parent.Short))
+	checkStringOmits(t, string(childDoc), "parent"+yamlExtension)
 }
 
 func TestGenYamlDocRunnable(t *testing.T) {
