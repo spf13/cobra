@@ -28,8 +28,9 @@ If you have questions regarding Cobra, feel free to ask it in the community
 
 ## Submitting changes
 
-1. CLA: Upon submitting a Pull Request (PR), contributors will be prompted to
-   sign a CLA. Please sign the CLA :slightly_smiling_face:
+1. DCO: All commits must include a [Developer Certificate of Origin (DCO) 1.1](https://developercertificate.org/)
+   sign-off (`git commit -s`), certifying that you have the right to submit the
+   code under this project's license.
 1. Tests: If you are submitting code, please ensure you have adequate tests
    for the feature. Tests can be run via `go test ./...` or `make test`.
 1. Since this is golang project, ensure the new code is properly formatted to
