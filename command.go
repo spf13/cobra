@@ -828,8 +828,9 @@ func (c *Command) Traverse(args []string) (*Command, []string, error) {
 
 	for i, arg := range args {
 		switch {
-		// Preserve positional arguments after the separator with standalone help.
-		case arg == "--" && c.hasOnlyStandaloneHelp(nil):
+		// With standalone help, consume a pending flag value even if it
+		// looks like another flag. Only a standalone "--" ends flag parsing.
+		case (inFlag || arg == "--") && c.hasOnlyStandaloneHelp(nil):
 			if !inFlag {
 				return c, args, nil
 			}

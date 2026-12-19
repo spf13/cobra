@@ -963,6 +963,10 @@ func TestHelpCommandWithoutOtherSubcommands(t *testing.T) {
 		{name: "positional argument", enable: true, args: []string{"cyan"}, wantRun: "cyan"},
 		{name: "positional help after double dash", enable: true, args: []string{"--", "help"}, wantRun: "help"},
 		{name: "traversed help after double dash", enable: true, traverse: true, args: []string{"--", "cyan", "help"}, wantRun: "cyan help"},
+		{name: "traversed help after flag-like value", enable: true, traverse: true, args: []string{"--tone", "--blue", "help"}},
+		{name: "traversed help after shorthand-like value", enable: true, traverse: true, args: []string{"-t", "-b", "help"}},
+		{name: "separator after flag-like value", enable: true, traverse: true, args: []string{"--tone", "--blue", "--", "help"}, wantRun: "help"},
+		{name: "separator after double dash value", enable: true, traverse: true, args: []string{"--tone", "--", "--", "help"}, wantRun: "help"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var ran bool
@@ -977,6 +981,7 @@ func TestHelpCommandWithoutOtherSubcommands(t *testing.T) {
 					runArgs = strings.Join(args, " ")
 				},
 			}
+			root.PersistentFlags().StringP("tone", "t", "", "base color")
 			output, err := executeCommand(root, tc.args...)
 			if err != nil {
 				t.Fatal(err)
