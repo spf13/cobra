@@ -580,6 +580,22 @@ func TestFlagNameCompletionInGo(t *testing.T) {
 	}
 }
 
+func TestFlagNameCompletionDeprecatedShorthand(t *testing.T) {
+	cmd := &Command{Use: "tool", Run: emptyRun}
+	cmd.Flags().StringP("output", "o", "", "output file")
+	if err := cmd.Flags().MarkShorthandDeprecated("output", "use --output"); err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := executeCommand(cmd, ShellCompNoDescRequestCmd, "-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output, "--output\n") || strings.Contains("\n"+output, "\n-o\n") {
+		t.Errorf("expected --output without deprecated -o, got %q", output)
+	}
+}
+
 func TestFlagNameCompletionInGoWithDesc(t *testing.T) {
 	rootCmd := &Command{
 		Use: "root",
