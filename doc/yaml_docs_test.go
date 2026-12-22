@@ -83,6 +83,43 @@ func TestGenYamlDocRunnable(t *testing.T) {
 	checkStringContains(t, output, "usage: "+rootCmd.Use)
 }
 
+func TestGenYamlOmitsHiddenAndDeprecatedFlags(t *testing.T) {
+	parent := &cobra.Command{Use: "parent", Run: emptyRun}
+	parent.PersistentFlags().String("inherited-visible", "", "visible inherited flag")
+	parent.PersistentFlags().String("inherited-hidden", "", "hidden inherited flag")
+	if err := parent.PersistentFlags().MarkHidden("inherited-hidden"); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := &cobra.Command{Use: "child", Run: emptyRun}
+	cmd.Flags().String("visible", "", "visible flag")
+	cmd.Flags().String("hidden", "", "hidden flag")
+	if err := cmd.Flags().MarkHidden("hidden"); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Flags().String("deprecated", "", "deprecated flag")
+	if err := cmd.Flags().MarkDeprecated("deprecated", "use --visible instead"); err != nil {
+		t.Fatal(err)
+	}
+	// MarkDeprecated also hides the flag; unhide it so this test covers
+	// deprecated flags independently of hidden ones, matching man pages
+	// and pflag's help output, which omit both.
+	cmd.Flags().Lookup("deprecated").Hidden = false
+	parent.AddCommand(cmd)
+
+	buf := new(bytes.Buffer)
+	if err := GenYaml(cmd, buf); err != nil {
+		t.Fatal(err)
+	}
+	output := buf.String()
+
+	checkStringContains(t, output, "visible")
+	checkStringContains(t, output, "inherited-visible")
+	checkStringOmits(t, output, "hidden")
+	checkStringOmits(t, output, "deprecated")
+	checkStringOmits(t, output, "inherited-hidden")
+}
+
 func BenchmarkGenYamlToFile(b *testing.B) {
 	file, err := os.CreateTemp("", "")
 	if err != nil {
