@@ -140,10 +140,11 @@ func GenYamlCustom(cmd *cobra.Command, w io.Writer, linkHandler func(string) str
 		os.Exit(1)
 	}
 
-	if _, err := w.Write(final); err != nil {
-		return err
+	n, err := w.Write(final)
+	if err == nil && n < len(final) {
+		err = io.ErrShortWrite
 	}
-	return nil
+	return err
 }
 
 func genFlagResult(flags *pflag.FlagSet) []cmdOption {
