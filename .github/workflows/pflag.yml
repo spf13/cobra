@@ -1,0 +1,54 @@
+name: pflag compatibility
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  # Detect upstream regressions independently of changes in Cobra.
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: pflag@${{ matrix.pflag }}
+    runs-on: ubuntu-latest
+    # Upstream regressions should not block unrelated pull requests.
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        pflag:
+          - latest
+          - master
+
+    env:
+      GOTOOLCHAIN: local
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          check-latest: true
+
+      # Use a temporary workspace to test newer versions of pflag
+      # without modifying Cobra's go.mod or go.sum.
+      - name: Configure pflag version
+        env:
+          PFLAG_VERSION: ${{ matrix.pflag }}
+        run: |
+          version="$(go list -m -f '{{.Version}}' "github.com/spf13/pflag@${PFLAG_VERSION}")"
+          go work init .
+          go work edit -replace="github.com/spf13/pflag=github.com/spf13/pflag@${version}"
+          go list -m github.com/spf13/pflag
+
+      - name: Run tests
+        run: go test -race -v -count=1 ./...
