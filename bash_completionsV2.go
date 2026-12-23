@@ -173,8 +173,7 @@ __%[1]s_process_completion_results() {
         __%[1]s_handle_completion_types
     fi
 
-    __%[1]s_handle_special_char "$cur" :
-    __%[1]s_handle_special_char "$cur" =
+    __%[1]s_handle_special_chars "$cur" : = @
 
     # Print the activeHelp statements before we finish
     __%[1]s_handle_activeHelp
@@ -365,17 +364,31 @@ __%[1]s_handle_standard_completion_case() {
     fi
 }
 
-__%[1]s_handle_special_char()
+# Bash only replaces the text following the last word break, so remove
+# everything up to the last of the given characters from the completions.
+__%[1]s_handle_special_chars()
 {
     local comp="$1"
-    local char=$2
-    if [[ "$comp" == *${char}* && "$COMP_WORDBREAKS" == *${char}* ]]; then
-        local word=${comp%%"${comp##*${char}}"}
-        local idx=${#COMPREPLY[*]}
-        while ((--idx >= 0)); do
-            COMPREPLY[idx]=${COMPREPLY[idx]#"$word"}
-        done
+    shift
+    local char word prefix=""
+    for char in "$@"; do
+        if [[ "$comp" == *${char}* && "$COMP_WORDBREAKS" == *${char}* ]]; then
+            word=${comp%%"${comp##*${char}}"}
+            if ((${#word} > ${#prefix})); then
+                prefix=$word
+            fi
+        fi
+    done
+
+    # With hostcomplete enabled, bash also replaces the @ itself.
+    if shopt -q hostcomplete; then
+        prefix=${prefix%%@}
     fi
+
+    local idx=${#COMPREPLY[*]}
+    while ((--idx >= 0)); do
+        COMPREPLY[idx]=${COMPREPLY[idx]#"$prefix"}
+    done
 }
 
 __%[1]s_format_comp_descriptions()
@@ -433,9 +446,9 @@ __start_%[1]s()
     # Call _init_completion from the bash-completion package
     # to prepare the arguments properly
     if declare -F _init_completion >/dev/null 2>&1; then
-        _init_completion -n =: || return
+        _init_completion -n =:@ || return
     else
-        __%[1]s_init_completion -n =: || return
+        __%[1]s_init_completion -n =:@ || return
     fi
 
     __%[1]s_debug
