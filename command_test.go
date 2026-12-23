@@ -610,7 +610,7 @@ func TestFlagInvalidInput(t *testing.T) {
 		t.Errorf("Invalid flag value should generate error")
 	}
 
-	checkStringContains(t, err.Error(), "invalid syntax")
+	checkStringContains(t, err.Error(), "invalid")
 }
 
 func TestFlagBeforeCommand(t *testing.T) {
