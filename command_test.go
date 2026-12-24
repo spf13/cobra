@@ -2952,3 +2952,78 @@ func TestHelpFuncExecuted(t *testing.T) {
 
 	checkStringContains(t, output, helpText)
 }
+
+func TestHelpFuncArgs(t *testing.T) {
+	tests := []struct {
+		name     string
+		hasSub   bool
+		input    []string
+		wantCmd  string
+		wantArgs []string
+	}{
+		{
+			name:     "help flag on subcommand with args",
+			hasSub:   true,
+			input:    []string{"sub", "arg1", "arg2", "-h"},
+			wantCmd:  "sub",
+			wantArgs: []string{"arg1", "arg2"},
+		},
+		{
+			name:     "help flag on subcommand without args",
+			hasSub:   true,
+			input:    []string{"sub", "--help"},
+			wantCmd:  "sub",
+			wantArgs: []string{},
+		},
+		{
+			name:     "help subcommand with args",
+			hasSub:   true,
+			input:    []string{"help", "sub", "arg1", "arg2"},
+			wantCmd:  "sub",
+			wantArgs: []string{"arg1", "arg2"},
+		},
+		{
+			name:     "help subcommand without args",
+			hasSub:   true,
+			input:    []string{"help", "sub"},
+			wantCmd:  "sub",
+			wantArgs: []string{},
+		},
+		{
+			name:     "help flag on root without subcommands",
+			hasSub:   false,
+			input:    []string{"arg1", "arg2", "-h"},
+			wantCmd:  "root",
+			wantArgs: []string{"arg1", "arg2"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotCmd string
+			var gotArgs []string
+
+			rootCmd := &Command{Use: "root", Run: emptyRun}
+			if tc.hasSub {
+				subCmd := &Command{Use: "sub", Run: emptyRun}
+				rootCmd.AddCommand(subCmd)
+			}
+
+			rootCmd.SetHelpFunc(func(c *Command, args []string) {
+				gotCmd = c.Name()
+				gotArgs = args
+			})
+
+			_, err := executeCommand(rootCmd, tc.input...)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if gotCmd != tc.wantCmd {
+				t.Errorf("got cmd %q, want %q", gotCmd, tc.wantCmd)
+			}
+			if !reflect.DeepEqual(gotArgs, tc.wantArgs) {
+				t.Errorf("got args %v, want %v", gotArgs, tc.wantArgs)
+			}
+		})
+	}
+}
