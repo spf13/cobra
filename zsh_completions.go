@@ -131,9 +131,9 @@ _%[1]s()
     # For zsh, when completing a flag with an = (e.g., %[1]s -n=<TAB>)
     # completions must be prefixed with the flag
     setopt local_options BASH_REMATCH
-    if [[ "${lastParam}" =~ '-.*=' ]]; then
+    if [[ "${(Q)lastParam}" =~ '^-[^=]*=' ]]; then
         # We are dealing with a flag with an =
-        flagPrefix="-P ${BASH_REMATCH}"
+        flagPrefix="-P ${(q)BASH_REMATCH}"
     fi
 
     # Prepare the command to obtain completions
