@@ -302,7 +302,9 @@ func (c *Command) initCompleteCmd(args []string) {
 		// cobra program that only consists of the root command, since this
 		// command would cause the root command to suddenly have a subcommand.
 		c.RemoveCommand(completeCmd)
+		return
 	}
+	subCmd.completionFlags = make(completionFlags)
 }
 
 // SliceValue is a reduced version of [pflag.SliceValue]. It is used to detect
@@ -311,6 +313,66 @@ func (c *Command) initCompleteCmd(args []string) {
 type SliceValue interface {
 	// GetSlice returns the flag value list as an array of strings.
 	GetSlice() []string
+}
+
+// Each flag may appear more than once. Keep the result of each Set call,
+// including errors from custom values, to avoid applying it a second time.
+type completionFlags map[*pflag.Flag][]error
+
+func (c *Command) prepareCompletionFlags(args []string) {
+	// Leave out the word under the cursor. A hook can register more flags
+	// or subcommands, so report parsing errors only after the hooks run.
+	root, words := c.Root(), args[:len(args)-1]
+	var cmd *Command
+	var rest []string
+	if root.TraverseChildren {
+		cmd, rest, _ = root.traverse(words, c.completionFlags.preview)
+	} else {
+		cmd, rest, _ = root.Find(words)
+	}
+	if cmd != nil {
+		_, completeArgs, _, _ := checkIfFlagCompletion(cmd, rest, args[len(args)-1])
+		_ = c.completionFlags.preview(cmd, completeArgs)
+	}
+}
+
+// Probe the argument syntax without changing the command's positional args
+// or printing a diagnostic for an incomplete flag.
+func completionFlagProbe(flags *pflag.FlagSet) *pflag.FlagSet {
+	probe := *flags
+	probe.SetOutput(&strings.Builder{})
+	probe.Usage = func() {}
+	return &probe
+}
+
+func (seen completionFlags) preview(cmd *Command, args []string) error {
+	return cmd.parseFlags(func(flags *pflag.FlagSet) error {
+		probe := completionFlagProbe(flags)
+		// Stop at an unknown flag. It may be registered by a hook and take
+		// the next word as its value, even if that word looks like a flag.
+		probe.ParseErrorsAllowlist.UnknownFlags = false
+		probe.ParseErrorsWhitelist.UnknownFlags = false
+		return probe.ParseAll(args, func(f *pflag.Flag, value string) error {
+			err := flags.Set(f.Name, value)
+			seen[f] = append(seen[f], err)
+			return err
+		})
+	})
+}
+
+func (seen completionFlags) parse(cmd *Command, args []string) error {
+	if len(seen) == 0 {
+		return cmd.ParseFlags(args)
+	}
+	return cmd.parseFlags(func(flags *pflag.FlagSet) error {
+		return flags.ParseAll(args, func(f *pflag.Flag, value string) error {
+			if results := seen[f]; len(results) > 0 {
+				seen[f] = results[1:]
+				return results[0]
+			}
+			return flags.Set(f.Name, value)
+		})
+	})
 }
 
 func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCompDirective, error) {
@@ -328,7 +390,7 @@ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCo
 	// Find the real command for which completion must be performed
 	// check if we need to traverse here to parse local flags on parent commands
 	if c.Root().TraverseChildren {
-		finalCmd, finalArgs, err = c.Root().Traverse(trimmedArgs)
+		finalCmd, finalArgs, err = c.Root().traverse(trimmedArgs, c.completionFlags.parse)
 	} else {
 		// For Root commands that don't specify any value for their Args fields, when we call
 		// Find(), if those Root commands don't have any sub-commands, they will accept arguments.
@@ -364,23 +426,16 @@ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCo
 	// could fail due to an invalid value (incomplete) for the flag.
 	flag, finalArgs, toComplete, flagErr := checkIfFlagCompletion(finalCmd, finalArgs, toComplete)
 
-	// Check if interspersed is false or -- was set on a previous arg.
-	// This works by counting the arguments. Normally -- is not counted as arg but
-	// if -- was already set or interspersed is false and there is already one arg then
-	// the extra added -- is counted as arg.
-	flagCompletion := true
-	_ = finalCmd.ParseFlags(append(finalArgs, "--"))
-	newArgCount := finalCmd.Flags().NArg()
-
-	// Parse the flags early so we can check if required flags are set
-	if err = finalCmd.ParseFlags(finalArgs); err != nil {
+	if err = c.completionFlags.parse(finalCmd, finalArgs); err != nil {
 		return finalCmd, []Completion{}, ShellCompDirectiveDefault, fmt.Errorf("Error while parsing flags from args %v: %s", finalArgs, err.Error())
 	}
-
-	realArgCount := finalCmd.Flags().NArg()
-	if newArgCount > realArgCount {
-		// don't do flag completion (see above)
-		flagCompletion = false
+	// An extra -- counts as a positional argument only when flag parsing
+	// has already stopped at -- or at a non-interspersed argument.
+	flagCompletion := true
+	if !finalCmd.DisableFlagParsing {
+		probe := completionFlagProbe(finalCmd.Flags())
+		_ = probe.ParseAll(append(finalArgs, "--"), func(*pflag.Flag, string) error { return nil })
+		flagCompletion = probe.NArg() <= finalCmd.Flags().NArg()
 	}
 	// Error while attempting to parse flags
 	if flagErr != nil {

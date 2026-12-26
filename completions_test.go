@@ -52,6 +52,114 @@ func validArgsFunc2(cmd *Command, args []string, toComplete string) ([]string, S
 	return completions, ShellCompDirectiveDefault
 }
 
+func TestCompletionWithOnlyRootCommandRunsPersistentHook(t *testing.T) {
+	root := &Command{Use: "tester", Run: emptyRun}
+	config := root.PersistentFlags().String("config", "default", "")
+	var loaded string
+	root.PersistentPreRun = func(cmd *Command, args []string) {
+		loaded = *config
+	}
+	root.ValidArgsFunction = func(*Command, []string, string) ([]Completion, ShellCompDirective) {
+		return []Completion{loaded}, ShellCompDirectiveNoFileComp
+	}
+
+	output, err := executeCommand(root, ShellCompNoDescRequestCmd, "--config", "custom.yaml", "first", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(output, "custom.yaml\n") {
+		t.Fatalf("expected the root hook to see custom.yaml, got %q", output)
+	}
+}
+
+func TestCompletionInitializesWithPersistentFlags(t *testing.T) {
+	for _, tc := range []struct {
+		registerAt string
+		traverse   bool
+	}{
+		{"setup", false},
+		{"initializer", false},
+		{"persistent pre-run", true},
+	} {
+		t.Run(tc.registerAt, func(t *testing.T) {
+			old := initializers
+			defer func() { initializers = old }()
+
+			root := &Command{Use: "tester", TraverseChildren: tc.traverse}
+			cluster := &Command{Use: "cluster"}
+			describe := &Command{Use: "describe", Run: emptyRun}
+			root.AddCommand(cluster)
+			cluster.AddCommand(describe)
+			config := root.PersistentFlags().String("config", "default", "")
+			tags := root.PersistentFlags().StringSlice("tag", nil, "")
+			verbose := root.PersistentFlags().CountP("verbose", "v", "")
+
+			var loaded string
+			calls := 0
+			check := func(stage string) {
+				if stage != "setup" && (strings.Join(*tags, ",") != "one,two" || *verbose != 2) {
+					t.Errorf("%s: tags = %v, verbosity = %d", stage, *tags, *verbose)
+				}
+				if stage == tc.registerAt {
+					describe.Flags().String("cluster-name", "", "")
+					err := describe.RegisterFlagCompletionFunc("cluster-name", func(*Command, []string, string) ([]Completion, ShellCompDirective) {
+						return []Completion{loaded}, ShellCompDirectiveNoFileComp
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			check("setup")
+			OnInitialize(func() {
+				calls++
+				loaded = *config
+				check("initializer")
+			})
+			root.PersistentPreRun = func(*Command, []string) { check("persistent pre-run") }
+
+			output, err := executeCommand(root, ShellCompRequestCmd, "--config", "custom.yaml",
+				"--tag", "one", "cluster", "describe", "--tag", "two", "-vv", "--cluster-name", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("after completion")
+			if calls != 1 || !strings.HasPrefix(output, "custom.yaml\n") {
+				t.Fatalf("expected one initialization with custom.yaml, got %d calls and output %q", calls, output)
+			}
+		})
+	}
+}
+
+func TestCompletionDoesNotGuessTheValueOfAnUnknownFlag(t *testing.T) {
+	old := initializers
+	defer func() { initializers = old }()
+
+	root := &Command{Use: "tester"}
+	child := &Command{Use: "get", Run: emptyRun}
+	root.AddCommand(child)
+	child.FParseErrWhitelist.UnknownFlags = true
+	config := root.PersistentFlags().String("config", "default", "")
+	var pass string
+	OnInitialize(func() {
+		if *config != "default" {
+			t.Errorf("initializer read --config as a flag: %q", *config)
+		}
+		child.Flags().StringVar(&pass, "pass", "", "")
+	})
+	child.ValidArgsFunction = func(_ *Command, args []string, _ string) ([]Completion, ShellCompDirective) {
+		return args, ShellCompDirectiveNoFileComp
+	}
+
+	output, err := executeCommand(root, ShellCompRequestCmd, "get", "--pass", "--config", "cfg", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *config != "default" || pass != "--config" || !strings.HasPrefix(output, "cfg\n") {
+		t.Fatalf("config = %q, pass = %q, output = %q", *config, pass, output)
+	}
+}
+
 func TestCmdNameCompletionInGo(t *testing.T) {
 	rootCmd := &Command{
 		Use: "root",
