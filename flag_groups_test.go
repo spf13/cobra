@@ -17,6 +17,8 @@ package cobra
 import (
 	"strings"
 	"testing"
+
+	flag "github.com/spf13/pflag"
 )
 
 func TestValidateFlagGroups(t *testing.T) {
@@ -192,4 +194,52 @@ func TestValidateFlagGroups(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFlagGroupsWithNormalization(t *testing.T) {
+	normalize := func(_ *flag.FlagSet, name string) flag.NormalizedName {
+		return flag.NormalizedName(strings.ReplaceAll(name, "_", "-"))
+	}
+
+	t.Run("required together", func(t *testing.T) {
+		c := &Command{Use: "root", Run: func(*Command, []string) {}}
+		c.SetGlobalNormalizationFunc(normalize)
+		c.Flags().String("foo-bar", "", "")
+		c.Flags().String("baz", "", "")
+		c.MarkFlagsRequiredTogether("foo_bar", "baz")
+		c.SetArgs([]string{"--foo-bar=1", "--baz=2"})
+		if err := c.Execute(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("one required", func(t *testing.T) {
+		c := &Command{Use: "root", Run: func(*Command, []string) {}}
+		c.SetGlobalNormalizationFunc(normalize)
+		c.Flags().String("foo-bar", "", "")
+		c.Flags().String("baz", "", "")
+		c.MarkFlagsOneRequired("foo_bar", "baz")
+		c.SetArgs([]string{"--foo-bar=1"})
+		if err := c.Execute(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("mutually exclusive completion", func(t *testing.T) {
+		c := &Command{Use: "root", Run: func(*Command, []string) {}}
+		c.SetGlobalNormalizationFunc(normalize)
+		c.Flags().StringSlice("foo-bar", nil, "")
+		c.Flags().String("baz", "", "")
+		c.MarkFlagsMutuallyExclusive("foo_bar", "baz")
+		if err := c.Flags().Set("foo-bar", "1"); err != nil {
+			t.Fatal(err)
+		}
+		c.enforceFlagGroupsForCompletion()
+		if c.Flags().Lookup("foo-bar").Hidden {
+			t.Error("the flag that is already set must not be hidden")
+		}
+		if !c.Flags().Lookup("baz").Hidden {
+			t.Error("the other flag in the mutually exclusive group must be hidden")
+		}
+	})
 }
