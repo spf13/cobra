@@ -362,7 +362,12 @@ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCo
 	// This is important because if we are completing a flag value, we need to also
 	// remove the flag name argument from the list of finalArgs or else the parsing
 	// could fail due to an invalid value (incomplete) for the flag.
+	rawFinalArgs := finalArgs
 	flag, finalArgs, toComplete, flagErr := checkIfFlagCompletion(finalCmd, finalArgs, toComplete)
+	trimmedFlagArg := ""
+	if flag != nil && len(finalArgs) == len(rawFinalArgs)-1 {
+		trimmedFlagArg = rawFinalArgs[len(rawFinalArgs)-1]
+	}
 
 	// Check if interspersed is false or -- was set on a previous arg.
 	// This works by counting the arguments. Normally -- is not counted as arg but
@@ -400,6 +405,14 @@ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCo
 	// This is important for commands which have requested to do their own flag completion.
 	if !finalCmd.DisableFlagParsing {
 		finalArgs = finalCmd.Flags().Args()
+		if trimmedFlagArg != "" && !flagCompletion {
+			// checkIfFlagCompletion removed the trailing flag-like argument to treat it
+			// as a flag whose value is being completed, but flag parsing had already
+			// stopped (after "--" or at a positional argument when interspersed
+			// parsing is disabled). It is a positional argument and must be preserved.
+			finalArgs = append(finalArgs, trimmedFlagArg)
+			flag = nil
+		}
 	}
 
 	if flag != nil && flagCompletion {
