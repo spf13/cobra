@@ -32,12 +32,9 @@ const (
 // if the command is invoked with a subset (but not all) of the given flags.
 func (c *Command) MarkFlagsRequiredTogether(flagNames ...string) {
 	c.mergePersistentFlags()
-	for _, v := range flagNames {
-		f := c.Flags().Lookup(v)
-		if f == nil {
-			panic(fmt.Sprintf("Failed to find flag %q and mark it as being required in a flag group", v))
-		}
-		if err := c.Flags().SetAnnotation(v, requiredAsGroupAnnotation, append(f.Annotations[requiredAsGroupAnnotation], strings.Join(flagNames, " "))); err != nil {
+	flags, group := c.normalizeFlagGroup(flagNames, "required in a flag group")
+	for _, f := range flags {
+		if err := c.Flags().SetAnnotation(f.Name, requiredAsGroupAnnotation, append(f.Annotations[requiredAsGroupAnnotation], group)); err != nil {
 			// Only errs if the flag isn't found.
 			panic(err)
 		}
@@ -48,12 +45,9 @@ func (c *Command) MarkFlagsRequiredTogether(flagNames ...string) {
 // if the command is invoked without at least one flag from the given set of flags.
 func (c *Command) MarkFlagsOneRequired(flagNames ...string) {
 	c.mergePersistentFlags()
-	for _, v := range flagNames {
-		f := c.Flags().Lookup(v)
-		if f == nil {
-			panic(fmt.Sprintf("Failed to find flag %q and mark it as being in a one-required flag group", v))
-		}
-		if err := c.Flags().SetAnnotation(v, oneRequiredAnnotation, append(f.Annotations[oneRequiredAnnotation], strings.Join(flagNames, " "))); err != nil {
+	flags, group := c.normalizeFlagGroup(flagNames, "in a one-required flag group")
+	for _, f := range flags {
+		if err := c.Flags().SetAnnotation(f.Name, oneRequiredAnnotation, append(f.Annotations[oneRequiredAnnotation], group)); err != nil {
 			// Only errs if the flag isn't found.
 			panic(err)
 		}
@@ -64,16 +58,27 @@ func (c *Command) MarkFlagsOneRequired(flagNames ...string) {
 // if the command is invoked with more than one flag from the given set of flags.
 func (c *Command) MarkFlagsMutuallyExclusive(flagNames ...string) {
 	c.mergePersistentFlags()
-	for _, v := range flagNames {
-		f := c.Flags().Lookup(v)
-		if f == nil {
-			panic(fmt.Sprintf("Failed to find flag %q and mark it as being in a mutually exclusive flag group", v))
-		}
+	flags, group := c.normalizeFlagGroup(flagNames, "in a mutually exclusive flag group")
+	for _, f := range flags {
 		// Each time this is called is a single new entry; this allows it to be a member of multiple groups if needed.
-		if err := c.Flags().SetAnnotation(v, mutuallyExclusiveAnnotation, append(f.Annotations[mutuallyExclusiveAnnotation], strings.Join(flagNames, " "))); err != nil {
+		if err := c.Flags().SetAnnotation(f.Name, mutuallyExclusiveAnnotation, append(f.Annotations[mutuallyExclusiveAnnotation], group)); err != nil {
 			panic(err)
 		}
 	}
+}
+
+func (c *Command) normalizeFlagGroup(flagNames []string, groupDesc string) ([]*flag.Flag, string) {
+	flags := make([]*flag.Flag, 0, len(flagNames))
+	names := make([]string, 0, len(flagNames))
+	for _, v := range flagNames {
+		f := c.Flags().Lookup(v)
+		if f == nil {
+			panic(fmt.Sprintf("Failed to find flag %q and mark it as being %s", v, groupDesc))
+		}
+		flags = append(flags, f)
+		names = append(names, f.Name)
+	}
+	return flags, strings.Join(names, " ")
 }
 
 // ValidateFlagGroups validates the mutuallyExclusive/oneRequired/requiredAsGroup logic and returns the
