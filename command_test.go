@@ -758,6 +758,44 @@ func TestBooleanFlagBeforeCommand(t *testing.T) {
 	}
 }
 
+func TestPersistentFlagChangedVisibleOnDeclaringCommand(t *testing.T) {
+	// Regression test: stripFlags must keep merging persistent flags into
+	// c.Flags() while resolving the command path. Code that inspects
+	// Flags().Changed on the command that declared a persistent flag relies
+	// on it, even when a descendant command ends up parsing the flag.
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "before subcommands", args: []string{"--db", "before", "middle", "leaf"}, want: "before"},
+		{name: "after subcommands", args: []string{"middle", "leaf", "--db", "after"}, want: "after"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var db string
+			leaf := &Command{Use: "leaf", Run: func(*Command, []string) {}}
+			middle := &Command{Use: "middle"}
+			middle.AddCommand(leaf)
+			root := &Command{Use: "root"}
+			root.PersistentFlags().StringVar(&db, "db", "", "database path")
+			root.AddCommand(middle)
+
+			root.SetArgs(test.args)
+			if err := root.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if db != test.want {
+				t.Errorf("db is %q, want %q", db, test.want)
+			}
+			if flag := root.Flags().Lookup("db"); flag == nil || !flag.Changed {
+				t.Errorf("root.Flags() does not report db as changed for %v", test.args)
+			}
+		})
+	}
+}
+
 func TestStripFlags(t *testing.T) {
 	tests := []struct {
 		input  []string

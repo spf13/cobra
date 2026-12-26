@@ -729,6 +729,10 @@ func stripFlags(args []string, c *Command) []string {
 	}
 
 	commands := []string{}
+	// Keep merging persistent flags into c.Flags() while resolving the
+	// command path: code that reads Flags().Changed on the command declaring
+	// a persistent flag depends on it, even when a descendant parses it.
+	c.mergePersistentFlags()
 	flags := c.findFlags()
 
 Loop:
