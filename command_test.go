@@ -640,6 +640,162 @@ func TestFlagBeforeCommand(t *testing.T) {
 	}
 }
 
+func TestBooleanFlagBeforeCommand(t *testing.T) {
+	rootCommand := &Command{Use: "root", SilenceUsage: true, SilenceErrors: true}
+	var rootFlag, cmdFlag bool
+	rootCommand.PersistentFlags().BoolVar(&rootFlag, "rootflag", false, "root boolean flag")
+
+	var ran string
+	var gotArgs []string
+	run := func(name string) func(*Command, []string) {
+		return func(_ *Command, args []string) {
+			ran = name
+			gotArgs = args
+		}
+	}
+
+	cmd := &Command{Use: "command", SilenceUsage: true, SilenceErrors: true, Run: run("command")}
+	cmd.PersistentFlags().BoolVar(&cmdFlag, "cmdflag", false, "command boolean flag")
+
+	subCmd := &Command{Use: "subcommand", SilenceUsage: true, SilenceErrors: true, Run: run("subcommand")}
+	subCmd.Flags().Bool("subflag", false, "sub local boolean flag")
+	cmd.AddCommand(subCmd)
+	rootCommand.AddCommand(cmd)
+
+	// A boolean flag with a separate value before the command
+	// ("--cmdflag true command") is not supported: the value is
+	// indistinguishable from a command name.
+	tests := []struct {
+		name     string
+		args     []string
+		ran      string
+		rootFlag bool
+		cmdFlag  bool
+		gotArgs  []string
+	}{
+		{
+			name:     "root flag before command",
+			args:     []string{"--rootflag", "command"},
+			ran:      "command",
+			rootFlag: true,
+		},
+		{
+			name:    "command flag before command",
+			args:    []string{"--cmdflag", "command"},
+			ran:     "command",
+			cmdFlag: true,
+		},
+		{
+			name:    "command flag with =value before command",
+			args:    []string{"--cmdflag=true", "command"},
+			ran:     "command",
+			cmdFlag: true,
+		},
+		{
+			name:     "root flag before command path",
+			args:     []string{"--rootflag", "command", "subcommand"},
+			ran:      "subcommand",
+			rootFlag: true,
+		},
+		{
+			name:    "command flag before command path",
+			args:    []string{"--cmdflag", "command", "subcommand"},
+			ran:     "subcommand",
+			cmdFlag: true,
+		},
+		{
+			name:     "root flag between command path",
+			args:     []string{"command", "--rootflag", "subcommand"},
+			ran:      "subcommand",
+			rootFlag: true,
+		},
+		{
+			name:    "command flag between command path",
+			args:    []string{"command", "--cmdflag", "subcommand"},
+			ran:     "subcommand",
+			cmdFlag: true,
+		},
+		{
+			name:    "lone dash is kept as positional argument",
+			args:    []string{"-", "command"},
+			ran:     "command",
+			gotArgs: []string{"-"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			rootFlag, cmdFlag = false, false
+			ran, gotArgs = "", nil
+			rootCommand.SetArgs(test.args)
+			if err := rootCommand.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if ran != test.ran {
+				t.Errorf("ran %q, want %q", ran, test.ran)
+			}
+			if rootFlag != test.rootFlag {
+				t.Errorf("rootflag is %v", rootFlag)
+			}
+			if cmdFlag != test.cmdFlag {
+				t.Errorf("cmdflag is %v", cmdFlag)
+			}
+			got := gotArgs
+			if len(got) == 0 {
+				// Cobra hands an empty non-nil slice to Run.
+				got = nil
+			}
+			if !reflect.DeepEqual(got, test.gotArgs) {
+				t.Errorf("args are %v, want %v", gotArgs, test.gotArgs)
+			}
+		})
+	}
+
+	// Local flags of a subcommand are not recognized before the command path.
+	rootCommand.SetArgs([]string{"--subflag", "command", "subcommand"})
+	if err := rootCommand.Execute(); err == nil {
+		t.Error("expected an error for a local flag before the command path")
+	}
+}
+
+func TestPersistentFlagChangedVisibleOnDeclaringCommand(t *testing.T) {
+	// Regression test: stripFlags must keep merging persistent flags into
+	// c.Flags() while resolving the command path. Code that inspects
+	// Flags().Changed on the command that declared a persistent flag relies
+	// on it, even when a descendant command ends up parsing the flag.
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "before subcommands", args: []string{"--db", "before", "middle", "leaf"}, want: "before"},
+		{name: "after subcommands", args: []string{"middle", "leaf", "--db", "after"}, want: "after"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var db string
+			leaf := &Command{Use: "leaf", Run: func(*Command, []string) {}}
+			middle := &Command{Use: "middle"}
+			middle.AddCommand(leaf)
+			root := &Command{Use: "root"}
+			root.PersistentFlags().StringVar(&db, "db", "", "database path")
+			root.AddCommand(middle)
+
+			root.SetArgs(test.args)
+			if err := root.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if db != test.want {
+				t.Errorf("db is %q, want %q", db, test.want)
+			}
+			if flag := root.Flags().Lookup("db"); flag == nil || !flag.Changed {
+				t.Errorf("root.Flags() does not report db as changed for %v", test.args)
+			}
+		})
+	}
+}
+
 func TestStripFlags(t *testing.T) {
 	tests := []struct {
 		input  []string
@@ -697,6 +853,18 @@ func TestStripFlags(t *testing.T) {
 			[]string{"-p", "bar"},
 			[]string{"bar"},
 		},
+		{
+			[]string{"-", "foo"},
+			[]string{"foo"},
+		},
+		{
+			[]string{"--subpersist", "foo"},
+			[]string{"foo"},
+		},
+		{
+			[]string{"--sublocal", "foo"},
+			[]string{},
+		},
 	}
 
 	c := &Command{Use: "c", Run: emptyRun}
@@ -704,6 +872,11 @@ func TestStripFlags(t *testing.T) {
 	c.Flags().IntP("int", "i", -1, "")
 	c.Flags().StringP("str", "s", "", "")
 	c.Flags().BoolP("bool", "b", false, "")
+
+	subCmd := &Command{Use: "sub"}
+	subCmd.PersistentFlags().Bool("subpersist", false, "")
+	subCmd.Flags().Bool("sublocal", false, "")
+	c.AddCommand(subCmd)
 
 	for i, test := range tests {
 		got := stripFlags(test.input, c)

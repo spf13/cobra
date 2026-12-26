@@ -671,14 +671,69 @@ func shortHasNoOptDefVal(name string, fs *flag.FlagSet) bool {
 	return flag.NoOptDefVal != ""
 }
 
+// mergeFlagSet adds the flags of src to dest, skipping flags whose name or
+// shorthand is already present in dest.
+func mergeFlagSet(dest *flag.FlagSet, src *flag.FlagSet) {
+	if src == nil {
+		return
+	}
+	src.VisitAll(func(f *flag.Flag) {
+		if dest.Lookup(f.Name) == nil && dest.ShorthandLookup(f.Shorthand) == nil {
+			dest.AddFlag(f)
+		}
+	})
+}
+
+// findFlags returns the flag set used to resolve the command path starting at
+// c: the flags c itself parses, the persistent flags inherited from its
+// ancestors, and the persistent flags of its descendants, which may appear
+// before their command name. Flags are added in precedence order so that a
+// shadowed name resolves the same way the target command's parser would.
+func (c *Command) findFlags() *flag.FlagSet {
+	flags := flag.NewFlagSet(c.Name(), flag.ContinueOnError)
+	mergeFlagSet(flags, c.flags)
+	mergeFlagSet(flags, c.pflags)
+	for parent := c.parent; parent != nil; parent = parent.parent {
+		mergeFlagSet(flags, parent.pflags)
+	}
+	var mergeDescendants func(cmd *Command)
+	mergeDescendants = func(cmd *Command) {
+		for _, subCmd := range cmd.commands {
+			mergeFlagSet(flags, subCmd.pflags)
+			mergeDescendants(subCmd)
+		}
+	}
+	mergeDescendants(c)
+	return flags
+}
+
+// flagTakesValue reports whether the flag token s, given without an inline
+// value, consumes the next argument as its value when parsed against fs.
+// Unknown flags are assumed to take a value, so that their eventual parse
+// error is reported against the command that sees them.
+func flagTakesValue(s string, fs *flag.FlagSet) bool {
+	if strings.HasPrefix(s, "--") {
+		return !hasNoOptDefVal(s[2:], fs)
+	}
+	if len(s) == 2 {
+		return !shortHasNoOptDefVal(s[1:], fs)
+	}
+	// Short flag clusters such as "-vv" or "-i10" carry their value inline and
+	// don't consume the next argument.
+	return false
+}
+
 func stripFlags(args []string, c *Command) []string {
 	if len(args) == 0 {
 		return args
 	}
-	c.mergePersistentFlags()
 
 	commands := []string{}
-	flags := c.Flags()
+	// Keep merging persistent flags into c.Flags() while resolving the
+	// command path: code that reads Flags().Changed on the command declaring
+	// a persistent flag depends on it, even when a descendant parses it.
+	c.mergePersistentFlags()
+	flags := c.findFlags()
 
 Loop:
 	for len(args) > 0 {
@@ -688,18 +743,10 @@ Loop:
 		case s == "--":
 			// "--" terminates the flags
 			break Loop
-		case strings.HasPrefix(s, "--") && !strings.Contains(s, "=") && !hasNoOptDefVal(s[2:], flags):
-			// If '--flag arg' then
-			// delete arg from args.
-			fallthrough // (do the same as below)
-		case strings.HasPrefix(s, "-") && !strings.Contains(s, "=") && len(s) == 2 && !shortHasNoOptDefVal(s[1:], flags):
-			// If '-f arg' then
-			// delete 'arg' from args or break the loop if len(args) <= 1.
-			if len(args) <= 1 {
-				break Loop
-			} else {
+		case isFlagArg(s) && !strings.Contains(s, "="):
+			// Delete the argument if the flag takes it as its value.
+			if flagTakesValue(s, flags) && len(args) > 0 {
 				args = args[1:]
-				continue
 			}
 		case s != "" && !strings.HasPrefix(s, "-"):
 			commands = append(commands, s)
@@ -716,8 +763,7 @@ func (c *Command) argsMinusFirstX(args []string, x string) []string {
 	if len(args) == 0 {
 		return args
 	}
-	c.mergePersistentFlags()
-	flags := c.Flags()
+	flags := c.findFlags()
 
 Loop:
 	for pos := 0; pos < len(args); pos++ {
@@ -726,10 +772,8 @@ Loop:
 		case s == "--":
 			// -- means we have reached the end of the parseable args. Break out of the loop now.
 			break Loop
-		case strings.HasPrefix(s, "--") && !strings.Contains(s, "=") && !hasNoOptDefVal(s[2:], flags):
-			fallthrough
-		case strings.HasPrefix(s, "-") && !strings.Contains(s, "=") && len(s) == 2 && !shortHasNoOptDefVal(s[1:], flags):
-			// This is a flag without a default value, and an equal sign is not used. Increment pos in order to skip
+		case isFlagArg(s) && !strings.Contains(s, "=") && flagTakesValue(s, flags):
+			// This is a flag without an inline value. Increment pos in order to skip
 			// over the next arg, because that is the value of this flag.
 			pos++
 			continue
