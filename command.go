@@ -188,6 +188,9 @@ type Command struct {
 	// completionCommandGroupID is the group id for the completion command
 	completionCommandGroupID string
 
+	// completionFlags is only set on the hidden completion command.
+	completionFlags completionFlags
+
 	// versionTemplate is the version template defined by user.
 	versionTemplate *tmplFunc
 
@@ -819,6 +822,10 @@ func (c *Command) findNext(next string) *Command {
 // Traverse the command tree to find the command, and parse args for
 // each parent.
 func (c *Command) Traverse(args []string) (*Command, []string, error) {
+	return c.traverse(args, (*Command).ParseFlags)
+}
+
+func (c *Command) traverse(args []string, parse func(*Command, []string) error) (*Command, []string, error) {
 	flags := []string{}
 	inFlag := false
 
@@ -851,10 +858,10 @@ func (c *Command) Traverse(args []string) (*Command, []string, error) {
 			return c, args, nil
 		}
 
-		if err := c.ParseFlags(flags); err != nil {
+		if err := parse(c, flags); err != nil {
 			return nil, args, err
 		}
-		return cmd.Traverse(args[i+1:])
+		return cmd.traverse(args[i+1:], parse)
 	}
 	return c, args, nil
 }
@@ -956,6 +963,9 @@ func (c *Command) execute(a []string) (err error) {
 		return flag.ErrHelp
 	}
 
+	if c.completionFlags != nil && len(a) > 0 {
+		c.prepareCompletionFlags(a)
+	}
 	c.preRun()
 
 	defer c.postRun()
@@ -1866,6 +1876,10 @@ func (c *Command) persistentFlag(name string) (flag *flag.Flag) {
 
 // ParseFlags parses persistent flag tree and local flags.
 func (c *Command) ParseFlags(args []string) error {
+	return c.parseFlags(func(flags *flag.FlagSet) error { return flags.Parse(args) })
+}
+
+func (c *Command) parseFlags(parse func(*flag.FlagSet) error) error {
 	if c.DisableFlagParsing {
 		return nil
 	}
@@ -1879,7 +1893,7 @@ func (c *Command) ParseFlags(args []string) error {
 	// do it here after merging all flags and just before parse
 	c.Flags().ParseErrorsAllowlist = flag.ParseErrorsAllowlist(c.FParseErrWhitelist)
 
-	err := c.Flags().Parse(args)
+	err := parse(c.Flags())
 	// Print warnings if they occurred (e.g. deprecated flag messages).
 	if c.flagErrorBuf.Len()-beforeErrorBufLen > 0 && err == nil {
 		c.Print(c.flagErrorBuf.String())
