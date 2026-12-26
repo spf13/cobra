@@ -2041,6 +2041,59 @@ func TestFlagCompletionWithNotInterspersedArgs(t *testing.T) {
 	}
 }
 
+func TestFlagCompletionPreservesPositionalFlagLikeArg(t *testing.T) {
+	tests := []struct {
+		name         string
+		interspersed bool
+		args         []string
+		expectedArgs []string
+	}{
+		{
+			name:         "after dash dash",
+			interspersed: true,
+			args:         []string{ShellCompRequestCmd, "--", "--output", ""},
+			expectedArgs: []string{"--output"},
+		},
+		{
+			name:         "with interspersed disabled",
+			interspersed: false,
+			args:         []string{ShellCompRequestCmd, "first", "--output", ""},
+			expectedArgs: []string{"first", "--output"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotArgs []string
+			rootCmd := &Command{
+				Use: "root",
+				Run: emptyRun,
+				ValidArgsFunction: func(_ *Command, args []string, _ string) ([]string, ShellCompDirective) {
+					gotArgs = append([]string(nil), args...)
+					return []string{"ok"}, ShellCompDirectiveNoFileComp
+				},
+			}
+			rootCmd.Flags().SetInterspersed(tc.interspersed)
+			rootCmd.Flags().String("output", "", "output path")
+
+			output, err := executeCommand(rootCmd, tc.args...)
+			if err != nil {
+				t.Fatalf("Unexpected error: %v", err)
+			}
+			if got := strings.Join(gotArgs, "\x00"); got != strings.Join(tc.expectedArgs, "\x00") {
+				t.Errorf("expected ValidArgsFunction args %q, got %q", tc.expectedArgs, gotArgs)
+			}
+			expected := strings.Join([]string{
+				"ok",
+				":4",
+				"Completion ended with directive: ShellCompDirectiveNoFileComp", ""}, "\n")
+			if output != expected {
+				t.Errorf("expected output %q, got %q", expected, output)
+			}
+		})
+	}
+}
+
 func TestFlagCompletionWorksRootCommandAddedAfterFlags(t *testing.T) {
 	rootCmd := &Command{Use: "root", Run: emptyRun}
 	childCmd := &Command{
