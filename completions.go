@@ -348,7 +348,10 @@ func completionFlagProbe(flags *pflag.FlagSet) *pflag.FlagSet {
 func (seen completionFlags) preview(cmd *Command, args []string) error {
 	return cmd.parseFlags(func(flags *pflag.FlagSet) error {
 		probe := completionFlagProbe(flags)
-		probe.ParseErrorsAllowlist.UnknownFlags = true
+		// Stop at an unknown flag. It may be registered by a hook and take
+		// the next word as its value, even if that word looks like a flag.
+		probe.ParseErrorsAllowlist.UnknownFlags = false
+		probe.ParseErrorsWhitelist.UnknownFlags = false
 		return probe.ParseAll(args, func(f *pflag.Flag, value string) error {
 			err := flags.Set(f.Name, value)
 			seen[f] = append(seen[f], err)

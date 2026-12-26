@@ -131,6 +131,35 @@ func TestCompletionInitializesWithPersistentFlags(t *testing.T) {
 	}
 }
 
+func TestCompletionDoesNotGuessTheValueOfAnUnknownFlag(t *testing.T) {
+	old := initializers
+	defer func() { initializers = old }()
+
+	root := &Command{Use: "tester"}
+	child := &Command{Use: "get", Run: emptyRun}
+	root.AddCommand(child)
+	child.FParseErrWhitelist.UnknownFlags = true
+	config := root.PersistentFlags().String("config", "default", "")
+	var pass string
+	OnInitialize(func() {
+		if *config != "default" {
+			t.Errorf("initializer read --config as a flag: %q", *config)
+		}
+		child.Flags().StringVar(&pass, "pass", "", "")
+	})
+	child.ValidArgsFunction = func(_ *Command, args []string, _ string) ([]Completion, ShellCompDirective) {
+		return args, ShellCompDirectiveNoFileComp
+	}
+
+	output, err := executeCommand(root, ShellCompRequestCmd, "get", "--pass", "--config", "cfg", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *config != "default" || pass != "--config" || !strings.HasPrefix(output, "cfg\n") {
+		t.Fatalf("config = %q, pass = %q, output = %q", *config, pass, output)
+	}
+}
+
 func TestCmdNameCompletionInGo(t *testing.T) {
 	rootCmd := &Command{
 		Use: "root",
