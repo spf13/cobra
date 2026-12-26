@@ -593,7 +593,7 @@ func TestFlagNameCompletionInGoWithDesc(t *testing.T) {
 	}
 	rootCmd.AddCommand(childCmd)
 
-	rootCmd.Flags().IntP("first", "f", -1, "first flag\nlonger description for flag")
+	rootCmd.Flags().IntP("first", "f", -1, "set `COUNT` for the first flag\nlonger description for flag")
 	rootCmd.PersistentFlags().BoolP("second", "s", false, "second flag")
 	childCmd.Flags().String("subFlag", "", "sub flag")
 
@@ -621,8 +621,8 @@ func TestFlagNameCompletionInGoWithDesc(t *testing.T) {
 	}
 
 	expected = strings.Join([]string{
-		"--first\tfirst flag",
-		"-f\tfirst flag",
+		"--first\tset COUNT for the first flag",
+		"-f\tset COUNT for the first flag",
 		"--help\thelp for root",
 		"-h\thelp for root",
 		"--second\tsecond flag",
@@ -641,7 +641,7 @@ func TestFlagNameCompletionInGoWithDesc(t *testing.T) {
 	}
 
 	expected = strings.Join([]string{
-		"--first\tfirst flag",
+		"--first\tset COUNT for the first flag",
 		":4",
 		"Completion ended with directive: ShellCompDirectiveNoFileComp", ""}, "\n")
 
