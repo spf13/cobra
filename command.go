@@ -1340,6 +1340,7 @@ func (c *Command) Commands() []*Command {
 
 // AddCommand adds one or more commands to this parent command.
 func (c *Command) AddCommand(cmds ...*Command) {
+	pathLen := -1
 	for i, x := range cmds {
 		if cmds[i] == c {
 			panic("Command can't be a child of itself")
@@ -1350,7 +1351,11 @@ func (c *Command) AddCommand(cmds ...*Command) {
 		if usageLen > c.commandsMaxUseLen {
 			c.commandsMaxUseLen = usageLen
 		}
-		commandPathLen := len(x.CommandPath())
+		// c's own path is computed once for all the added commands.
+		if pathLen < 0 {
+			pathLen = len(c.CommandPath())
+		}
+		commandPathLen := pathLen + 1 + len(x.Name())
 		if commandPathLen > c.commandsMaxCommandPathLen {
 			c.commandsMaxCommandPathLen = commandPathLen
 		}
@@ -1399,7 +1404,7 @@ func (c *Command) AddGroup(groups ...*Group) {
 
 // RemoveCommand removes one or more commands from a parent command.
 func (c *Command) RemoveCommand(cmds ...*Command) {
-	commands := []*Command{}
+	commands := make([]*Command, 0, len(c.commands))
 main:
 	for _, command := range c.commands {
 		for _, cmd := range cmds {
@@ -1415,12 +1420,19 @@ main:
 	c.commandsMaxUseLen = 0
 	c.commandsMaxCommandPathLen = 0
 	c.commandsMaxNameLen = 0
+	pathLen := len(c.CommandPath())
 	for _, command := range c.commands {
 		usageLen := len(command.Use)
 		if usageLen > c.commandsMaxUseLen {
 			c.commandsMaxUseLen = usageLen
 		}
-		commandPathLen := len(command.CommandPath())
+		var commandPathLen int
+		if command.parent == c {
+			commandPathLen = pathLen + 1 + len(command.Name())
+		} else {
+			// The command was since added to another parent.
+			commandPathLen = len(command.CommandPath())
+		}
 		if commandPathLen > c.commandsMaxCommandPathLen {
 			c.commandsMaxCommandPathLen = commandPathLen
 		}
