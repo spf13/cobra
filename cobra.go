@@ -194,32 +194,39 @@ func ld(s, t string, ignoreCase bool) int {
 		s = strings.ToLower(s)
 		t = strings.ToLower(t)
 	}
-	d := make([][]int, len(s)+1)
-	for i := range d {
-		d[i] = make([]int, len(t)+1)
-		d[i][0] = i
+	// Only the previous row of the matrix is needed to compute the next one.
+	// The fixed-size buffer keeps the common case (short names) off the heap.
+	var buf [64]int
+	var row []int
+	if len(s) < len(buf) {
+		row = buf[:len(s)+1]
+	} else {
+		row = make([]int, len(s)+1)
 	}
-	for j := range d[0] {
-		d[0][j] = j
+	for i := range row {
+		row[i] = i
 	}
 	for j := 1; j <= len(t); j++ {
+		diag := row[0]
+		row[0] = j
 		for i := 1; i <= len(s); i++ {
+			above := row[i]
 			if s[i-1] == t[j-1] {
-				d[i][j] = d[i-1][j-1]
+				row[i] = diag
 			} else {
-				min := d[i-1][j]
-				if d[i][j-1] < min {
-					min = d[i][j-1]
+				min := above
+				if row[i-1] < min {
+					min = row[i-1]
 				}
-				if d[i-1][j-1] < min {
-					min = d[i-1][j-1]
+				if diag < min {
+					min = diag
 				}
-				d[i][j] = min + 1
+				row[i] = min + 1
 			}
+			diag = above
 		}
-
 	}
-	return d[len(s)][len(t)]
+	return row[len(s)]
 }
 
 func stringInSlice(a string, list []string) bool {
