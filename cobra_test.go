@@ -299,3 +299,13 @@ func main() {
 		t.Error("compiled programs contains MethodByName symbol")
 	}
 }
+
+func TestInvalidUsageTemplateReturnsError(t *testing.T) {
+	var buf strings.Builder
+	cmd := &Command{Use: "test"}
+	cmd.SetOut(&buf)
+	cmd.SetUsageTemplate("{{ .Name ")
+	if err := cmd.Usage(); err == nil {
+		t.Fatal("expected parse error from invalid usage template")
+	}
+}
