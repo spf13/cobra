@@ -27,6 +27,7 @@ import (
 	"text/template"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 var templateFuncs = template.FuncMap{
@@ -172,8 +173,15 @@ func appendIfNotPresent(s, stringToAppend string) string {
 
 // rpad adds padding to the right of a string.
 func rpad(s string, padding int) string {
-	formattedString := fmt.Sprintf("%%-%ds", padding)
-	return fmt.Sprintf(formattedString, s)
+	// Same result as fmt.Sprintf("%-*s"): the width is counted in runes, and a
+	// negative value pads like its absolute value.
+	if padding < 0 {
+		padding = -padding
+	}
+	if n := padding - utf8.RuneCountInString(s); n > 0 {
+		return s + strings.Repeat(" ", n)
+	}
+	return s
 }
 
 func tmpl(text string) *tmplFunc {
