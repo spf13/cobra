@@ -182,7 +182,9 @@ func tmpl(text string) *tmplFunc {
 		fn: func(w io.Writer, data interface{}) error {
 			t := template.New("top")
 			t.Funcs(templateFuncs)
-			template.Must(t.Parse(text))
+			if _, err := t.Parse(text); err != nil {
+				return err
+			}
 			return t.Execute(w, data)
 		},
 	}
