@@ -22,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/spf13/pflag"
 )
 
 func validArgsFunc(cmd *Command, args []string, toComplete string) ([]string, ShellCompDirective) {
@@ -4125,5 +4127,544 @@ func TestCompletionDoesNotMutateOsArgs(t *testing.T) {
 	}
 	if os.Args[2] != "x" {
 		t.Errorf("os.Args[2] was mutated: expected %q, got %q", "x", os.Args[2])
+	}
+}
+
+// setCounterValue is a flag value that records how many times it was set.
+type setCounterValue struct {
+	sets int
+}
+
+func (v *setCounterValue) String() string { return fmt.Sprint(v.sets) }
+func (v *setCounterValue) Type() string   { return "setCounter" }
+func (v *setCounterValue) Set(string) error {
+	v.sets++
+	return nil
+}
+
+func TestCompletionParsesFlagsOnce(t *testing.T) {
+	type seenFlags struct {
+		slice   []string
+		array   []string
+		count   int
+		sets    int
+		args    []string
+		nonFlag []string
+	}
+
+	testCases := []struct {
+		desc     string
+		args     []string
+		expected seenFlags
+	}{
+		{
+			desc: "completing an argument",
+			args: []string{"child", "--slice", "a", "--array", "b", "-v", "--counter", "x", ""},
+			expected: seenFlags{
+				slice: []string{"a"},
+				array: []string{"b"},
+				count: 1,
+				sets:  1,
+			},
+		},
+		{
+			desc: "repeated flags followed by an argument",
+			args: []string{"child", "--slice", "a", "--slice", "b", "-vv", "--persistent", "p", "arg", ""},
+			expected: seenFlags{
+				slice:   []string{"a", "b"},
+				array:   []string{"p"},
+				count:   2,
+				args:    []string{"arg"},
+				nonFlag: []string{"arg"},
+			},
+		},
+		{
+			desc: "flags before the -- terminator",
+			args: []string{"child", "--slice", "a", "-v", "--", "arg", ""},
+			expected: seenFlags{
+				slice:   []string{"a"},
+				count:   1,
+				args:    []string{"arg"},
+				nonFlag: []string{"arg"},
+			},
+		},
+		{
+			desc: "flags repeated after the -- terminator are arguments",
+			args: []string{"child", "--slice", "a", "-v", "--", "--slice", "b", "-v", ""},
+			expected: seenFlags{
+				slice:   []string{"a"},
+				count:   1,
+				args:    []string{"--slice", "b", "-v"},
+				nonFlag: []string{"--slice", "b", "-v"},
+			},
+		},
+		{
+			desc: "completing a flag value",
+			args: []string{"child", "--slice", "a", "-v", "--counter", "x", "--value", ""},
+			expected: seenFlags{
+				slice: []string{"a"},
+				count: 1,
+				sets:  1,
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.desc, func(t *testing.T) {
+			var seen *seenFlags
+			counter := &setCounterValue{}
+			// Works for both completing arguments and completing flag values.
+			completionFn := func(cmd *Command, args []string, _ string) ([]string, ShellCompDirective) {
+				seen = &seenFlags{sets: counter.sets, args: args, nonFlag: cmd.Flags().Args()}
+				seen.slice, _ = cmd.Flags().GetStringSlice("slice")
+				seen.array, _ = cmd.Flags().GetStringArray("persistent")
+				if a, _ := cmd.Flags().GetStringArray("array"); len(a) > 0 {
+					seen.array = append(seen.array, a...)
+				}
+				seen.count, _ = cmd.Flags().GetCount("verbose")
+				return nil, ShellCompDirectiveNoFileComp
+			}
+
+			rootCmd := &Command{Use: "root", Run: emptyRun}
+			rootCmd.PersistentFlags().StringArray("persistent", nil, "persistent array flag")
+			childCmd := &Command{Use: "child", Run: emptyRun, ValidArgsFunction: completionFn}
+			childCmd.Flags().StringSlice("slice", nil, "slice flag")
+			childCmd.Flags().StringArray("array", nil, "array flag")
+			childCmd.Flags().CountP("verbose", "v", "count flag")
+			childCmd.Flags().Var(counter, "counter", "flag counting how often it is set")
+			childCmd.Flags().String("value", "", "flag with completion")
+			if err := childCmd.RegisterFlagCompletionFunc("value", completionFn); err != nil {
+				t.Fatalf("Unexpected error: %v", err)
+			}
+			rootCmd.AddCommand(childCmd)
+
+			if _, err := executeCommand(rootCmd, append([]string{ShellCompNoDescRequestCmd}, tc.args...)...); err != nil {
+				t.Fatalf("Unexpected error: %v", err)
+			}
+			if seen == nil {
+				t.Fatal("Expected the completion function to be called")
+			}
+
+			// Compare the printed form so that nil and empty slices are equal.
+			if got, expected := fmt.Sprintf("%+v", *seen), fmt.Sprintf("%+v", tc.expected); got != expected {
+				t.Errorf("expected: %s, got: %s", expected, got)
+			}
+		})
+	}
+}
+
+func TestCompletionOfFlagLikeArgsAfterFlagsEnded(t *testing.T) {
+	const flagValue = "flagValue"
+
+	// Reports what the ValidArgsFunction of the command received.
+	argsComp := func(args []string, toComplete string) string {
+		return fmt.Sprintf("args=%q toComplete=%q", args, toComplete)
+	}
+
+	testCases := []struct {
+		desc            string
+		notInterspersed bool
+		args            []string
+		expected        string
+	}{
+		// Once "--" is present, a word that looks like a flag is an argument.
+		{
+			desc:     "long flag name after --",
+			args:     []string{"child", "--", "--name", ""},
+			expected: argsComp([]string{"--name"}, ""),
+		},
+		{
+			desc:     "shorthand flag name after --",
+			args:     []string{"child", "--", "-n", ""},
+			expected: argsComp([]string{"-n"}, ""),
+		},
+		{
+			desc:     "flag name after -- and an arg",
+			args:     []string{"child", "--", "arg", "--name", ""},
+			expected: argsComp([]string{"arg", "--name"}, ""),
+		},
+		{
+			desc:     "flag name after flags and --",
+			args:     []string{"child", "--bool", "--name", "val", "--", "--name", ""},
+			expected: argsComp([]string{"--name"}, ""),
+		},
+		{
+			desc:     "long flag with = after --",
+			args:     []string{"child", "--", "--name=val"},
+			expected: argsComp([]string{}, "--name=val"),
+		},
+		{
+			desc:     "shorthand flag with = after --",
+			args:     []string{"child", "--", "-n=val"},
+			expected: argsComp([]string{}, "-n=val"),
+		},
+		{
+			desc:     "shorthand flags ending with a flag taking a value after --",
+			args:     []string{"child", "--", "-bn", ""},
+			expected: argsComp([]string{"-bn"}, ""),
+		},
+		{
+			desc:     "second -- is an arg",
+			args:     []string{"child", "--", "--", "--name", ""},
+			expected: argsComp([]string{"--", "--name"}, ""),
+		},
+		// The same applies after the first arg when flags cannot be interspersed.
+		{
+			desc:            "flag name after an arg, not interspersed",
+			notInterspersed: true,
+			args:            []string{"child", "arg", "--name", ""},
+			expected:        argsComp([]string{"arg", "--name"}, ""),
+		},
+		{
+			desc:            "shorthand flag name after an arg, not interspersed",
+			notInterspersed: true,
+			args:            []string{"child", "--bool", "arg", "-n", ""},
+			expected:        argsComp([]string{"arg", "-n"}, ""),
+		},
+		{
+			desc:            "flag with = after an arg, not interspersed",
+			notInterspersed: true,
+			args:            []string{"child", "arg", "--name=val"},
+			expected:        argsComp([]string{"arg"}, "--name=val"),
+		},
+		// As long as flags can still be specified, flag values are completed.
+		{
+			desc:     "flag value",
+			args:     []string{"child", "--name", ""},
+			expected: flagValue,
+		},
+		{
+			desc:     "flag value after an arg",
+			args:     []string{"child", "arg", "--name", ""},
+			expected: flagValue,
+		},
+		{
+			desc:     "flag value with =",
+			args:     []string{"child", "arg", "--name="},
+			expected: flagValue,
+		},
+		{
+			desc:            "flag value before any arg, not interspersed",
+			notInterspersed: true,
+			args:            []string{"child", "--bool", "-n", ""},
+			expected:        flagValue,
+		},
+		{
+			desc:     "flag value after shorthand flags",
+			args:     []string{"child", "-bn", ""},
+			expected: flagValue,
+		},
+		{
+			desc:     "-- used as the value of a flag",
+			args:     []string{"child", "--name", "--", "-n", ""},
+			expected: flagValue,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.desc, func(t *testing.T) {
+			rootCmd := &Command{Use: "root", Run: emptyRun}
+			childCmd := &Command{
+				Use: "child",
+				Run: emptyRun,
+				ValidArgsFunction: func(_ *Command, args []string, toComplete string) ([]string, ShellCompDirective) {
+					return []string{argsComp(args, toComplete)}, ShellCompDirectiveNoFileComp
+				},
+			}
+			childCmd.Flags().SetInterspersed(!tc.notInterspersed)
+			childCmd.Flags().BoolP("bool", "b", false, "bool flag")
+			childCmd.Flags().StringP("name", "n", "", "string flag")
+			err := childCmd.RegisterFlagCompletionFunc("name", func(*Command, []string, string) ([]string, ShellCompDirective) {
+				return []string{flagValue}, ShellCompDirectiveNoFileComp
+			})
+			if err != nil {
+				t.Fatalf("Unexpected error: %v", err)
+			}
+			rootCmd.AddCommand(childCmd)
+
+			output, err := executeCommand(rootCmd, append([]string{ShellCompNoDescRequestCmd}, tc.args...)...)
+			if err != nil {
+				t.Fatalf("Unexpected error: %v", err)
+			}
+
+			expected := strings.Join([]string{
+				tc.expected,
+				":4",
+				"Completion ended with directive: ShellCompDirectiveNoFileComp", ""}, "\n")
+			if output != expected {
+				t.Errorf("expected: %q, got: %q", expected, output)
+			}
+		})
+	}
+}
+
+func TestFlagParsingEnded(t *testing.T) {
+	testCases := []struct {
+		desc               string
+		notInterspersed    bool
+		disableFlagParsing bool
+		allowUnknownFlags  bool
+		args               []string
+		expected           bool
+	}{
+		{desc: "no args", args: nil, expected: false},
+		{desc: "flags only", args: []string{"--bool", "--name", "val", "-n", "val"}, expected: false},
+		{desc: "flags and args", args: []string{"arg1", "--bool", "arg2"}, expected: false},
+		{desc: "lone dash is an arg", args: []string{"-"}, expected: false},
+		{desc: "flag missing its value", args: []string{"arg", "--name"}, expected: false},
+		{desc: "-- alone", args: []string{"--"}, expected: true},
+		{desc: "-- after flags and args", args: []string{"--name", "val", "arg", "--"}, expected: true},
+		{desc: "arg after --", args: []string{"--", "arg"}, expected: true},
+		{desc: "flag name after --", args: []string{"--", "--name"}, expected: true},
+		{desc: "-- as the value of a flag", args: []string{"--name", "--"}, expected: false},
+		{desc: "-- as the value of a shorthand flag", args: []string{"-bn", "--"}, expected: false},
+		{desc: "-- as the value of a flag, then --", args: []string{"--name", "--", "--"}, expected: true},
+		{desc: "-- after a persistent flag", args: []string{"--persistent", "val", "--"}, expected: true},
+		{desc: "-- as the value of a persistent flag", args: []string{"--persistent", "--"}, expected: false},
+		{desc: "unknown flag", args: []string{"--unknown", "--"}, expected: false},
+		{desc: "-- after an allowed unknown flag", allowUnknownFlags: true, args: []string{"--unknown", "--"}, expected: true},
+		{desc: "allowed unknown flag", allowUnknownFlags: true, args: []string{"--unknown", "val"}, expected: false},
+		{desc: "flags only, not interspersed", notInterspersed: true, args: []string{"--bool", "--name", "val"}, expected: false},
+		{desc: "arg, not interspersed", notInterspersed: true, args: []string{"arg"}, expected: true},
+		{desc: "flag name after an arg, not interspersed", notInterspersed: true, args: []string{"--bool", "arg", "--name"}, expected: true},
+		{desc: "lone dash, not interspersed", notInterspersed: true, args: []string{"-"}, expected: true},
+		{desc: "empty arg, not interspersed", notInterspersed: true, args: []string{""}, expected: true},
+		{desc: "-- with flag parsing disabled", disableFlagParsing: true, args: []string{"--", "arg"}, expected: false},
+		{desc: "arg with flag parsing disabled", disableFlagParsing: true, notInterspersed: true, args: []string{"arg"}, expected: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.desc, func(t *testing.T) {
+			rootCmd := &Command{Use: "root", Run: emptyRun}
+			rootCmd.PersistentFlags().String("persistent", "", "persistent flag")
+			childCmd := &Command{
+				Use:                "child",
+				Run:                emptyRun,
+				DisableFlagParsing: tc.disableFlagParsing,
+				FParseErrWhitelist: FParseErrWhitelist{UnknownFlags: tc.allowUnknownFlags},
+			}
+			childCmd.Flags().SetInterspersed(!tc.notInterspersed)
+			childCmd.Flags().BoolP("bool", "b", false, "bool flag")
+			childCmd.Flags().StringP("name", "n", "", "string flag")
+			rootCmd.AddCommand(childCmd)
+
+			if got := flagParsingEnded(childCmd, tc.args); got != tc.expected {
+				t.Errorf("flagParsingEnded(%q): expected %t, got %t", tc.args, tc.expected, got)
+			}
+		})
+	}
+}
+
+func TestFlagParsingEndedHasNoSideEffects(t *testing.T) {
+	counter := &setCounterValue{}
+	rootCmd := &Command{Use: "root", Run: emptyRun}
+	rootCmd.PersistentFlags().StringArray("persistent", nil, "persistent array flag")
+	childCmd := &Command{Use: "child", Run: emptyRun}
+	childCmd.Flags().StringSlice("slice", nil, "slice flag")
+	childCmd.Flags().CountP("verbose", "v", "count flag")
+	childCmd.Flags().String("name", "default", "string flag")
+	childCmd.Flags().Bool("bool", false, "bool flag")
+	childCmd.Flags().Var(counter, "counter", "flag counting how often it is set")
+	rootCmd.AddCommand(childCmd)
+
+	// Leave spare capacity after args to catch an append writing into it.
+	backing := []string{"--slice", "a", "-vv", "--name", "val", "--bool", "--counter", "x", "--persistent", "p", "arg", "untouched"}
+	args := backing[:len(backing)-1]
+	expectedArgs := append([]string{}, backing...)
+
+	if flagParsingEnded(childCmd, args) {
+		t.Errorf("flagParsingEnded(%q): expected false, got true", args)
+	}
+
+	if fmt.Sprint(backing) != fmt.Sprint(expectedArgs) {
+		t.Errorf("args were modified: expected %q, got %q", expectedArgs, backing)
+	}
+	if counter.sets != 0 {
+		t.Errorf("expected no flag to be set, but --counter was set %d time(s)", counter.sets)
+	}
+	childCmd.Flags().VisitAll(func(f *pflag.Flag) {
+		if f.Changed {
+			t.Errorf("flag --%s must not be marked as changed", f.Name)
+		}
+		if f.Value.String() != f.DefValue {
+			t.Errorf("flag --%s: expected its default value %q, got %q", f.Name, f.DefValue, f.Value.String())
+		}
+	})
+}
+
+func TestCompletionOfInheritedFlagLikeArgsAfterFlagsEnded(t *testing.T) {
+	const flagValue = "flagValue"
+
+	testCases := []struct {
+		desc     string
+		traverse bool
+		args     []string
+		expected string
+	}{
+		{
+			desc:     "persistent flag name after --",
+			args:     []string{"child", "--", "--persistent", ""},
+			expected: `args=["--persistent"] toComplete=""`,
+		},
+		{
+			desc:     "persistent shorthand flag name after --",
+			args:     []string{"--persistent", "val", "child", "--", "-p", ""},
+			expected: `args=["-p"] toComplete=""`,
+		},
+		{
+			desc:     "persistent flag with = after --",
+			args:     []string{"child", "--", "--persistent=val"},
+			expected: `args=[] toComplete="--persistent=val"`,
+		},
+		{
+			desc:     "persistent flag value",
+			args:     []string{"child", "arg", "--persistent", ""},
+			expected: flagValue,
+		},
+		{
+			desc:     "flag name after --, traversing children",
+			traverse: true,
+			args:     []string{"--local", "val", "child", "--", "-p", ""},
+			expected: `args=["-p"] toComplete=""`,
+		},
+		{
+			desc:     "flag with = after --, traversing children",
+			traverse: true,
+			args:     []string{"--local", "val", "child", "arg", "--", "--persistent=val"},
+			expected: `args=["arg"] toComplete="--persistent=val"`,
+		},
+		{
+			desc:     "persistent flag value, traversing children",
+			traverse: true,
+			args:     []string{"--local", "val", "child", "-p", ""},
+			expected: flagValue,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.desc, func(t *testing.T) {
+			rootCmd := &Command{Use: "root", Run: emptyRun, TraverseChildren: tc.traverse}
+			rootCmd.Flags().String("local", "", "local flag of the root command")
+			rootCmd.PersistentFlags().StringP("persistent", "p", "", "persistent flag")
+			err := rootCmd.RegisterFlagCompletionFunc("persistent", func(*Command, []string, string) ([]string, ShellCompDirective) {
+				return []string{flagValue}, ShellCompDirectiveNoFileComp
+			})
+			if err != nil {
+				t.Fatalf("Unexpected error: %v", err)
+			}
+			childCmd := &Command{
+				Use: "child",
+				Run: emptyRun,
+				ValidArgsFunction: func(_ *Command, args []string, toComplete string) ([]string, ShellCompDirective) {
+					return []string{fmt.Sprintf("args=%q toComplete=%q", args, toComplete)}, ShellCompDirectiveNoFileComp
+				},
+			}
+			rootCmd.AddCommand(childCmd)
+
+			output, err := executeCommand(rootCmd, append([]string{ShellCompNoDescRequestCmd}, tc.args...)...)
+			if err != nil {
+				t.Fatalf("Unexpected error: %v", err)
+			}
+
+			expected := strings.Join([]string{
+				tc.expected,
+				":4",
+				"Completion ended with directive: ShellCompDirectiveNoFileComp", ""}, "\n")
+			if output != expected {
+				t.Errorf("expected: %q, got: %q", expected, output)
+			}
+		})
+	}
+}
+
+func TestCompletionOfFileFilterFlagLikeArgsAfterFlagsEnded(t *testing.T) {
+	const argsOutput = "validArg\n:4\nCompletion ended with directive: ShellCompDirectiveNoFileComp\n"
+
+	testCases := []struct {
+		desc     string
+		args     []string
+		expected string
+	}{
+		{
+			desc:     "file extension flag value",
+			args:     []string{"--file", ""},
+			expected: "json\n:8\nCompletion ended with directive: ShellCompDirectiveFilterFileExt\n",
+		},
+		{
+			desc:     "directory flag value",
+			args:     []string{"--dir", ""},
+			expected: ":16\nCompletion ended with directive: ShellCompDirectiveFilterDirs\n",
+		},
+		{
+			desc:     "file extension flag name after --",
+			args:     []string{"--", "--file", ""},
+			expected: argsOutput,
+		},
+		{
+			desc:     "file extension flag with = after --",
+			args:     []string{"--", "--file="},
+			expected: argsOutput,
+		},
+		{
+			desc:     "directory flag name after --",
+			args:     []string{"--", "--dir", ""},
+			expected: argsOutput,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.desc, func(t *testing.T) {
+			rootCmd := &Command{
+				Use: "root",
+				Run: emptyRun,
+				ValidArgsFunction: func(*Command, []string, string) ([]string, ShellCompDirective) {
+					return []string{"validArg"}, ShellCompDirectiveNoFileComp
+				},
+			}
+			rootCmd.Flags().String("file", "", "file flag")
+			assertNoErr(t, rootCmd.MarkFlagFilename("file", "json"))
+			rootCmd.Flags().String("dir", "", "directory flag")
+			assertNoErr(t, rootCmd.MarkFlagDirname("dir"))
+
+			output, err := executeCommand(rootCmd, append([]string{ShellCompNoDescRequestCmd}, tc.args...)...)
+			if err != nil {
+				t.Fatalf("Unexpected error: %v", err)
+			}
+			if output != tc.expected {
+				t.Errorf("expected: %q, got: %q", tc.expected, output)
+			}
+		})
+	}
+}
+
+func TestCompletionWarnsOnceAboutDeprecatedFlag(t *testing.T) {
+	const deprecation = "use --new instead"
+
+	testCases := []struct {
+		desc string
+		args []string
+	}{
+		{desc: "completing an argument", args: []string{"--old", "val", ""}},
+		{desc: "completing an argument after --", args: []string{"--old", "val", "--", ""}},
+		{desc: "completing a flag name", args: []string{"--old", "val", "--"}},
+		{desc: "completing a flag value", args: []string{"--old", "val", "--new", ""}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.desc, func(t *testing.T) {
+			rootCmd := &Command{Use: "root", Run: emptyRun, ValidArgsFunction: NoFileCompletions}
+			rootCmd.Flags().String("old", "", "deprecated flag")
+			rootCmd.Flags().String("new", "", "replacement flag")
+			assertNoErr(t, rootCmd.Flags().MarkDeprecated("old", deprecation))
+			assertNoErr(t, rootCmd.RegisterFlagCompletionFunc("new", NoFileCompletions))
+
+			output, err := executeCommand(rootCmd, append([]string{ShellCompNoDescRequestCmd}, tc.args...)...)
+			if err != nil {
+				t.Fatalf("Unexpected error: %v", err)
+			}
+			if count := strings.Count(output, deprecation); count != 1 {
+				t.Errorf("expected the deprecation warning once, got it %d time(s) in: %q", count, output)
+			}
+		})
 	}
 }

@@ -164,6 +164,113 @@ func TestOnlyValidArgs_WithInvalidArgs(t *testing.T) {
 	validOnlyWithInvalidArgs(err, t)
 }
 
+func TestOnlyValidArgs_SuggestionsForInvalidArg(t *testing.T) {
+	testCases := []struct {
+		desc string
+		args []string
+	}{
+		{desc: "invalid arg first", args: []string{"statu", "one"}},
+		{desc: "invalid arg after a valid one", args: []string{"one", "statu"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.desc, func(t *testing.T) {
+			c := getCommand(OnlyValidArgs, true)
+			c.AddCommand(&Command{Use: "status", Run: emptyRun})
+
+			_, err := executeCommand(c, tc.args...)
+			if err == nil {
+				t.Fatal("Expected an error")
+			}
+			got := err.Error()
+			expected := "invalid argument \"statu\" for \"c\"\n\nDid you mean this?\n\tstatus\n"
+			if got != expected {
+				t.Errorf("Expected: %q, got: %q", expected, got)
+			}
+		})
+	}
+}
+
+func TestOnlyValidArgs_SuggestionsMatchReportedArg(t *testing.T) {
+	const didYouMeanStatus = "\n\nDid you mean this?\n\tstatus\n"
+
+	testCases := []struct {
+		desc               string
+		validArgs          []string
+		disableSuggestions bool
+		args               []string
+		expected           string // empty when no error is expected
+	}{
+		{
+			desc:      "valid first arg resembling a subcommand is not suggested for",
+			validArgs: []string{"stat", "one"},
+			args:      []string{"stat", "bogus"},
+			expected:  `invalid argument "bogus" for "c"`,
+		},
+		{
+			desc:      "only the first invalid arg is reported",
+			validArgs: []string{"one", "two"},
+			args:      []string{"one", "statu", "bogus"},
+			expected:  `invalid argument "statu" for "c"` + didYouMeanStatus,
+		},
+		{
+			desc:      "invalid arg without a similar subcommand after a similar one",
+			validArgs: []string{"one", "two"},
+			args:      []string{"bogus", "statu"},
+			expected:  `invalid argument "bogus" for "c"`,
+		},
+		{
+			desc:      "SuggestFor of a subcommand",
+			validArgs: []string{"one", "two"},
+			args:      []string{"one", "progress"},
+			expected:  `invalid argument "progress" for "c"` + didYouMeanStatus,
+		},
+		{
+			desc:               "suggestions disabled",
+			validArgs:          []string{"one", "two"},
+			disableSuggestions: true,
+			args:               []string{"one", "statu"},
+			expected:           `invalid argument "statu" for "c"`,
+		},
+		{
+			desc:      "valid args with descriptions",
+			validArgs: []string{"one\tThe first", "two\tThe second"},
+			args:      []string{"one", "statu"},
+			expected:  `invalid argument "statu" for "c"` + didYouMeanStatus,
+		},
+		{
+			desc:      "only valid args with descriptions",
+			validArgs: []string{"one\tThe first", "two\tThe second"},
+			args:      []string{"two", "one"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.desc, func(t *testing.T) {
+			c := &Command{
+				Use:                "c",
+				Args:               OnlyValidArgs,
+				ValidArgs:          tc.validArgs,
+				DisableSuggestions: tc.disableSuggestions,
+				Run:                emptyRun,
+			}
+			c.AddCommand(&Command{Use: "status", SuggestFor: []string{"progress"}, Run: emptyRun})
+
+			output, err := executeCommand(c, tc.args...)
+			if tc.expected == "" {
+				expectSuccess(output, err, t)
+				return
+			}
+			if err == nil {
+				t.Fatal("Expected an error")
+			}
+			if got := err.Error(); got != tc.expected {
+				t.Errorf("Expected: %q, got: %q", tc.expected, got)
+			}
+		})
+	}
+}
+
 // NoDuplicateArgs
 
 func TestNoDuplicateArgs(t *testing.T) {

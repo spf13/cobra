@@ -358,36 +358,29 @@ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCo
 		finalCmd.InitDefaultVersionFlag()
 	}
 
+	// Flags can no longer be specified if -- was set on a previous arg, or if
+	// interspersed is false and there is already one arg. From then on every word
+	// is an argument, even one that looks like a flag.
+	flagCompletion := !flagParsingEnded(finalCmd, finalArgs)
+
 	// Check if we are doing flag value completion before parsing the flags.
 	// This is important because if we are completing a flag value, we need to also
 	// remove the flag name argument from the list of finalArgs or else the parsing
 	// could fail due to an invalid value (incomplete) for the flag.
-	flag, finalArgs, toComplete, flagErr := checkIfFlagCompletion(finalCmd, finalArgs, toComplete)
-
-	// Check if interspersed is false or -- was set on a previous arg.
-	// This works by counting the arguments. Normally -- is not counted as arg but
-	// if -- was already set or interspersed is false and there is already one arg then
-	// the extra added -- is counted as arg.
-	flagCompletion := true
-	_ = finalCmd.ParseFlags(append(finalArgs, "--"))
-	newArgCount := finalCmd.Flags().NArg()
+	var flag *pflag.Flag
+	var flagErr error
+	if flagCompletion {
+		flag, finalArgs, toComplete, flagErr = checkIfFlagCompletion(finalCmd, finalArgs, toComplete)
+	}
 
 	// Parse the flags early so we can check if required flags are set
 	if err = finalCmd.ParseFlags(finalArgs); err != nil {
 		return finalCmd, []Completion{}, ShellCompDirectiveDefault, fmt.Errorf("Error while parsing flags from args %v: %s", finalArgs, err.Error())
 	}
 
-	realArgCount := finalCmd.Flags().NArg()
-	if newArgCount > realArgCount {
-		// don't do flag completion (see above)
-		flagCompletion = false
-	}
-	// Error while attempting to parse flags
+	// Error while attempting to complete a flag value
 	if flagErr != nil {
-		// If error type is flagCompError and we don't want flagCompletion we should ignore the error
-		if _, ok := flagErr.(*flagCompError); !ok || flagCompletion {
-			return finalCmd, []Completion{}, ShellCompDirectiveDefault, flagErr
-		}
+		return finalCmd, []Completion{}, ShellCompDirectiveDefault, flagErr
 	}
 
 	// Look for the --help or --version flags.  If they are present,
@@ -402,7 +395,7 @@ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCo
 		finalArgs = finalCmd.Flags().Args()
 	}
 
-	if flag != nil && flagCompletion {
+	if flag != nil {
 		// Check if we are completing a flag value subject to annotations
 		if validExts, present := flag.Annotations[BashCompFilenameExt]; present {
 			if len(validExts) != 0 {
@@ -566,7 +559,7 @@ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCo
 
 	// Find the completion function for the flag or command
 	var completionFn CompletionFunc
-	if flag != nil && flagCompletion {
+	if flag != nil {
 		flagCompletionMutex.RLock()
 		completionFn = flagCompletionFunctions[flag]
 		flagCompletionMutex.RUnlock()
@@ -654,6 +647,33 @@ func completeRequireFlags(finalCmd *Command, toComplete string) []Completion {
 	return completions
 }
 
+// flagParsingEnded reports whether a word following args can no longer be a flag
+// of cmd, because args contains the -- terminator or because interspersed is
+// false and args already contains an argument.
+//
+// It works by parsing args followed by an extra --. Normally that -- ends the
+// flags and is not an argument itself, but if flag parsing had already ended it
+// is kept as the last argument.
+//
+// No flag value is set: flags that accumulate (slices, arrays, counts) must
+// only be set once, by the real ParseFlags() call.
+func flagParsingEnded(cmd *Command, args []string) bool {
+	if cmd.DisableFlagParsing {
+		return false
+	}
+	cmd.mergePersistentFlags()
+	flags := cmd.Flags()
+	flags.ParseErrorsAllowlist = pflag.ParseErrorsAllowlist(cmd.FParseErrWhitelist)
+
+	// Copy args to avoid writing the extra -- into the caller's backing array.
+	probeArgs := make([]string, 0, len(args)+1)
+	probeArgs = append(append(probeArgs, args...), "--")
+	_ = flags.ParseAll(probeArgs, func(*pflag.Flag, string) error { return nil })
+
+	parsedArgs := flags.Args()
+	return len(parsedArgs) > 0 && parsedArgs[len(parsedArgs)-1] == "--"
+}
+
 func checkIfFlagCompletion(finalCmd *Command, args []string, lastArg string) (*pflag.Flag, []string, string, error) {
 	if finalCmd.DisableFlagParsing {
 		// We only do flag completion if we are allowed to parse flags
@@ -723,7 +743,7 @@ func checkIfFlagCompletion(finalCmd *Command, args []string, lastArg string) (*p
 
 	flag := findFlag(finalCmd, flagName)
 	if flag == nil {
-		// Flag not supported by this command, the interspersed option might be set so return the original args
+		// Flag not supported by this command
 		return nil, args, orgLastArg, &flagCompError{subCommand: finalCmd.Name(), flagName: flagName}
 	}
 
