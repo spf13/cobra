@@ -24,8 +24,6 @@ jobs:
     steps:
 
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
 
       - run: >-
           docker run
@@ -48,8 +46,6 @@ jobs:
     steps:
 
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
 
       - uses: actions/setup-go@v6
         with:
@@ -90,8 +86,6 @@ jobs:
     steps:
 
     - uses: actions/checkout@v4
-      with:
-        fetch-depth: 1
 
     - uses: actions/setup-go@v6
       with:
@@ -129,8 +123,6 @@ jobs:
           mingw-w64-x86_64-go
 
     - uses: actions/checkout@v4
-      with:
-        fetch-depth: 1
 
     - uses: actions/cache@v4
       with:
