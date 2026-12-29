@@ -11,11 +11,16 @@ env:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
 
 
   lic-headers:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
 
       - uses: actions/checkout@v4
@@ -37,6 +42,7 @@ jobs:
       contents: read  # for actions/checkout to fetch code
       pull-requests: read  # for golangci/golangci-lint-action to fetch pull requests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
 
       - uses: actions/checkout@v4
@@ -71,6 +77,7 @@ jobs:
         - 24
     name: '${{ matrix.platform }} | 1.${{ matrix.go }}.x'
     runs-on: ${{ matrix.platform }}-latest
+    timeout-minutes: 15
     # macOS runner environments require compiled binaries to contain an LC_UUID load command.
     # Go 1.24+ natively resolves this by writing LC_UUID in Go's internal linker.
     # For Go < 1.24, we pass -ldflags=-linkmode=external on macOS to force external linking via the system linker.
@@ -99,6 +106,7 @@ jobs:
       run:
         shell: msys2 {0}
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
 
     - shell: bash
