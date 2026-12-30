@@ -1186,7 +1186,7 @@ func (c *Command) ValidateRequiredFlags() error {
 	missingFlagNames := []string{}
 	flags.VisitAll(func(pflag *flag.Flag) {
 		requiredAnnotation, found := pflag.Annotations[BashCompOneRequiredFlag]
-		if !found {
+		if !found || len(requiredAnnotation) == 0 {
 			return
 		}
 		if (requiredAnnotation[0] == "true") && !pflag.Changed {
