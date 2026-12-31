@@ -390,9 +390,9 @@ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCo
 		}
 	}
 
-	// Look for the --help or --version flags.  If they are present,
+	// Look for the --help or --version flags.  If they are enabled,
 	// there should be no further completions.
-	if helpOrVersionFlagPresent(finalCmd) {
+	if helpOrVersionFlagEnabled(finalCmd) {
 		return finalCmd, []Completion{}, ShellCompDirectiveNoFileComp, nil
 	}
 
@@ -584,14 +584,14 @@ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCo
 	return finalCmd, completions, directive, nil
 }
 
-func helpOrVersionFlagPresent(cmd *Command) bool {
-	if versionFlag := cmd.Flags().Lookup("version"); versionFlag != nil &&
-		len(versionFlag.Annotations[FlagSetByCobraAnnotation]) > 0 && versionFlag.Changed {
-		return true
-	}
-	if helpFlag := cmd.Flags().Lookup(helpFlagName); helpFlag != nil &&
-		len(helpFlag.Annotations[FlagSetByCobraAnnotation]) > 0 && helpFlag.Changed {
-		return true
+func helpOrVersionFlagEnabled(cmd *Command) bool {
+	for _, name := range []string{helpFlagName, "version"} {
+		flag := cmd.Flags().Lookup(name)
+		if flag != nil && len(flag.Annotations[FlagSetByCobraAnnotation]) > 0 && flag.Changed {
+			if enabled, _ := cmd.Flags().GetBool(name); enabled {
+				return true
+			}
+		}
 	}
 	return false
 }

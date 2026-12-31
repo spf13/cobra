@@ -3433,6 +3433,22 @@ func TestCompletionCobraFlags(t *testing.T) {
 				"Completion ended with directive: ShellCompDirectiveNoFileComp", ""}, "\n"),
 		},
 		{
+			desc: "flag completion after --help=false",
+			args: []string{"child", "--help=false", "--bo"},
+			expectedOutput: strings.Join([]string{
+				"--bool",
+				":4",
+				"Completion ended with directive: ShellCompDirectiveNoFileComp", ""}, "\n"),
+		},
+		{
+			desc: "argument completion after --version=false",
+			args: []string{"child", "--bool", "--version=false", ""},
+			expectedOutput: strings.Join([]string{
+				"extra",
+				":4",
+				"Completion ended with directive: ShellCompDirectiveNoFileComp", ""}, "\n"),
+		},
+		{
 			desc: "no completion after --help flag",
 			args: []string{"--help", ""},
 			expectedOutput: strings.Join([]string{
