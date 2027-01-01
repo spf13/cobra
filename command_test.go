@@ -868,6 +868,22 @@ func TestRequiredFlags(t *testing.T) {
 	}
 }
 
+func TestRequiredFlagsWithEmptyAnnotationValues(t *testing.T) {
+	c := &Command{Use: "c", Run: emptyRun}
+	c.Flags().String("empty", "", "")
+	assertNoErr(t, c.Flags().SetAnnotation("empty", BashCompOneRequiredFlag, []string{}))
+	c.Flags().String("false", "", "")
+	assertNoErr(t, c.Flags().SetAnnotation("false", BashCompOneRequiredFlag, []string{"false"}))
+	c.Flags().String("true", "", "")
+	assertNoErr(t, c.Flags().SetAnnotation("true", BashCompOneRequiredFlag, []string{"true"}))
+
+	expected := fmt.Sprintf("required flag(s) %q not set", "true")
+	_, err := executeCommand(c)
+	if err == nil || err.Error() != expected {
+		t.Errorf("Expected error: %q, got: %v", expected, err)
+	}
+}
+
 func TestPersistentRequiredFlags(t *testing.T) {
 	parent := &Command{Use: "parent", Run: emptyRun}
 	parent.PersistentFlags().String("foo1", "", "")
