@@ -83,6 +83,46 @@ func TestGenYamlDocRunnable(t *testing.T) {
 	checkStringContains(t, output, "usage: "+rootCmd.Use)
 }
 
+func TestGenYamlDocSkipsHiddenFlags(t *testing.T) {
+	parent := &cobra.Command{Use: "parent"}
+	parent.PersistentFlags().String("visible-persistent", "", "visible persistent flag")
+	parent.PersistentFlags().String("hidden-persistent", "", "hidden persistent flag")
+	if err := parent.PersistentFlags().MarkHidden("hidden-persistent"); err != nil {
+		t.Fatal(err)
+	}
+
+	child := &cobra.Command{Use: "child"}
+	child.Flags().String("visible-local", "", "visible local flag")
+	child.Flags().String("hidden-local", "", "hidden local flag")
+	if err := child.Flags().MarkHidden("hidden-local"); err != nil {
+		t.Fatal(err)
+	}
+	child.Flags().String("deprecated-hidden", "", "deprecated and hidden flag")
+	if err := child.Flags().MarkDeprecated("deprecated-hidden", "use visible-local instead"); err != nil {
+		t.Fatal(err)
+	}
+	child.Flags().String("deprecated-visible", "", "deprecated but explicitly visible flag")
+	if err := child.Flags().MarkDeprecated("deprecated-visible", "use visible-local instead"); err != nil {
+		t.Fatal(err)
+	}
+	child.Flags().Lookup("deprecated-visible").Hidden = false
+
+	parent.AddCommand(child)
+
+	buf := new(bytes.Buffer)
+	if err := GenYaml(child, buf); err != nil {
+		t.Fatal(err)
+	}
+	output := buf.String()
+
+	checkStringContains(t, output, "visible-local")
+	checkStringContains(t, output, "visible-persistent")
+	checkStringContains(t, output, "deprecated-visible")
+	checkStringOmits(t, output, "hidden-local")
+	checkStringOmits(t, output, "hidden-persistent")
+	checkStringOmits(t, output, "deprecated-hidden")
+}
+
 func BenchmarkGenYamlToFile(b *testing.B) {
 	file, err := os.CreateTemp("", "")
 	if err != nil {
