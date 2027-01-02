@@ -148,6 +148,10 @@ type Command struct {
 	// groups for subcommands
 	commandgroups []*Group
 
+	requiredFlagGroups          []flagGroup
+	oneRequiredFlagGroups       []flagGroup
+	mutuallyExclusiveFlagGroups []flagGroup
+
 	// args is actual args parsed from flags.
 	args []string
 	// flagErrorBuf contains all error messages from pflag.
@@ -1795,6 +1799,9 @@ func (c *Command) ResetFlags() {
 	c.lflags = nil
 	c.iflags = nil
 	c.parentsPflags = nil
+	c.requiredFlagGroups = nil
+	c.oneRequiredFlagGroups = nil
+	c.mutuallyExclusiveFlagGroups = nil
 }
 
 // HasFlags checks if the command contains any flags (local plus persistent from the entire structure).

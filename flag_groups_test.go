@@ -193,3 +193,84 @@ func TestValidateFlagGroups(t *testing.T) {
 		})
 	}
 }
+
+func TestFlagGroupsDoNotLeakAcrossCommands(t *testing.T) {
+	newTree := func() (*Command, *Command, *Command) {
+		root := &Command{Use: "root", Run: emptyRun}
+		root.PersistentFlags().String("p1", "", "")
+		root.PersistentFlags().String("p2", "", "")
+		root.Flags().String("local", "", "")
+
+		sub1 := &Command{Use: "sub1", Run: emptyRun}
+		sub1.Flags().String("file", "", "")
+
+		sub2 := &Command{Use: "sub2", Run: emptyRun}
+		sub2.Flags().String("file", "", "")
+		sub2.Flags().String("local", "", "")
+
+		root.AddCommand(sub1, sub2)
+		return root, sub1, sub2
+	}
+
+	t.Run("subcommand persistent flag groups do not leak upward or sideways", func(t *testing.T) {
+		root, sub1, _ := newTree()
+		sub1.MarkFlagsMutuallyExclusive("p1", "p2")
+		sub1.MarkFlagsOneRequired("p1", "p2")
+
+		if _, err := executeCommand(root, "--p1=a", "--p2=b"); err != nil {
+			t.Errorf("sub1 flag group leaked upward to root: %v", err)
+		}
+		if _, err := executeCommand(root, "sub2", "--p1=a", "--p2=b"); err != nil {
+			t.Errorf("sub1 flag group leaked sideways to sub2: %v", err)
+		}
+		if _, err := executeCommand(root, "sub2"); err != nil {
+			t.Errorf("sub1 one-required group leaked sideways to sub2: %v", err)
+		}
+		if _, err := executeCommand(root, "sub1", "--p1=a", "--p2=b"); err == nil {
+			t.Errorf("expected sub1 mutually-exclusive group to still fail on sub1")
+		}
+	})
+
+	t.Run("subcommand persistent+local flag group does not break sibling with same local flag name", func(t *testing.T) {
+		root, sub1, _ := newTree()
+		sub1.MarkFlagsRequiredTogether("p1", "file")
+
+		if _, err := executeCommand(root, "sub2", "--p1=a", "--file=b"); err != nil {
+			t.Errorf("sub1 flag group broke sub2 with same-named local flag: %v", err)
+		}
+		if _, err := executeCommand(root, "sub1", "--p1=a"); err == nil {
+			t.Errorf("expected sub1 required-together group to fail when --file is missing")
+		}
+	})
+
+	t.Run("parent local+persistent flag group does not break child with same local flag name", func(t *testing.T) {
+		root, _, _ := newTree()
+		root.MarkFlagsRequiredTogether("local", "p1")
+
+		if _, err := executeCommand(root, "sub2", "--p1=a", "--local=b"); err != nil {
+			t.Errorf("root local+persistent flag group broke sub2 with same-named local flag: %v", err)
+		}
+	})
+
+	t.Run("parent persistent flag group still inherited by subcommands", func(t *testing.T) {
+		root, _, _ := newTree()
+		root.MarkFlagsMutuallyExclusive("p1", "p2")
+
+		if _, err := executeCommand(root, "sub2", "--p1=a", "--p2=b"); err == nil {
+			t.Errorf("expected root persistent mutually-exclusive group to apply to sub2")
+		}
+	})
+
+	t.Run("subcommand mutually-exclusive group does not leak into sibling completion", func(t *testing.T) {
+		root, sub1, _ := newTree()
+		sub1.MarkFlagsMutuallyExclusive("p1", "p2")
+
+		out, err := executeCommand(root, ShellCompNoDescRequestCmd, "sub2", "--p1=a", "--")
+		if err != nil {
+			t.Fatalf("unexpected completion error: %v", err)
+		}
+		if !strings.Contains(out, "--p2\n") {
+			t.Errorf("expected --p2 to remain suggested on sub2, got:\n%s", out)
+		}
+	})
+}

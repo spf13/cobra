@@ -22,58 +22,54 @@ import (
 	flag "github.com/spf13/pflag"
 )
 
-const (
-	requiredAsGroupAnnotation   = "cobra_annotation_required_if_others_set"
-	oneRequiredAnnotation       = "cobra_annotation_one_required"
-	mutuallyExclusiveAnnotation = "cobra_annotation_mutually_exclusive"
-)
+type flagGroup struct {
+	flags []*flag.Flag
+	names string
+}
 
-// MarkFlagsRequiredTogether marks the given flags with annotations so that Cobra errors
+func (c *Command) resolveFlagGroup(groupDesc string, flagNames []string) flagGroup {
+	c.mergePersistentFlags()
+	flags := make([]*flag.Flag, len(flagNames))
+	names := make([]string, len(flagNames))
+	for i, v := range flagNames {
+		f := c.Flags().Lookup(v)
+		if f == nil {
+			panic(fmt.Sprintf("Failed to find flag %q and mark it as being %s", v, groupDesc))
+		}
+		flags[i] = f
+		names[i] = f.Name
+	}
+	return flagGroup{
+		flags: flags,
+		names: strings.Join(names, " "),
+	}
+}
+
+// MarkFlagsRequiredTogether marks the given flags so that Cobra errors
 // if the command is invoked with a subset (but not all) of the given flags.
 func (c *Command) MarkFlagsRequiredTogether(flagNames ...string) {
-	c.mergePersistentFlags()
-	for _, v := range flagNames {
-		f := c.Flags().Lookup(v)
-		if f == nil {
-			panic(fmt.Sprintf("Failed to find flag %q and mark it as being required in a flag group", v))
-		}
-		if err := c.Flags().SetAnnotation(v, requiredAsGroupAnnotation, append(f.Annotations[requiredAsGroupAnnotation], strings.Join(flagNames, " "))); err != nil {
-			// Only errs if the flag isn't found.
-			panic(err)
-		}
+	if len(flagNames) == 0 {
+		return
 	}
+	c.requiredFlagGroups = append(c.requiredFlagGroups, c.resolveFlagGroup("required in a flag group", flagNames))
 }
 
-// MarkFlagsOneRequired marks the given flags with annotations so that Cobra errors
+// MarkFlagsOneRequired marks the given flags so that Cobra errors
 // if the command is invoked without at least one flag from the given set of flags.
 func (c *Command) MarkFlagsOneRequired(flagNames ...string) {
-	c.mergePersistentFlags()
-	for _, v := range flagNames {
-		f := c.Flags().Lookup(v)
-		if f == nil {
-			panic(fmt.Sprintf("Failed to find flag %q and mark it as being in a one-required flag group", v))
-		}
-		if err := c.Flags().SetAnnotation(v, oneRequiredAnnotation, append(f.Annotations[oneRequiredAnnotation], strings.Join(flagNames, " "))); err != nil {
-			// Only errs if the flag isn't found.
-			panic(err)
-		}
+	if len(flagNames) == 0 {
+		return
 	}
+	c.oneRequiredFlagGroups = append(c.oneRequiredFlagGroups, c.resolveFlagGroup("in a one-required flag group", flagNames))
 }
 
-// MarkFlagsMutuallyExclusive marks the given flags with annotations so that Cobra errors
+// MarkFlagsMutuallyExclusive marks the given flags so that Cobra errors
 // if the command is invoked with more than one flag from the given set of flags.
 func (c *Command) MarkFlagsMutuallyExclusive(flagNames ...string) {
-	c.mergePersistentFlags()
-	for _, v := range flagNames {
-		f := c.Flags().Lookup(v)
-		if f == nil {
-			panic(fmt.Sprintf("Failed to find flag %q and mark it as being in a mutually exclusive flag group", v))
-		}
-		// Each time this is called is a single new entry; this allows it to be a member of multiple groups if needed.
-		if err := c.Flags().SetAnnotation(v, mutuallyExclusiveAnnotation, append(f.Annotations[mutuallyExclusiveAnnotation], strings.Join(flagNames, " "))); err != nil {
-			panic(err)
-		}
+	if len(flagNames) == 0 {
+		return
 	}
+	c.mutuallyExclusiveFlagGroups = append(c.mutuallyExclusiveFlagGroups, c.resolveFlagGroup("in a mutually exclusive flag group", flagNames))
 }
 
 // ValidateFlagGroups validates the mutuallyExclusive/oneRequired/requiredAsGroup logic and returns the
@@ -83,18 +79,7 @@ func (c *Command) ValidateFlagGroups() error {
 		return nil
 	}
 
-	flags := c.Flags()
-
-	// groupStatus format is the list of flags as a unique ID,
-	// then a map of each flag name and whether it is set or not.
-	groupStatus := map[string]map[string]bool{}
-	oneRequiredGroupStatus := map[string]map[string]bool{}
-	mutuallyExclusiveGroupStatus := map[string]map[string]bool{}
-	flags.VisitAll(func(pflag *flag.Flag) {
-		processFlagForGroupAnnotation(flags, pflag, requiredAsGroupAnnotation, groupStatus)
-		processFlagForGroupAnnotation(flags, pflag, oneRequiredAnnotation, oneRequiredGroupStatus)
-		processFlagForGroupAnnotation(flags, pflag, mutuallyExclusiveAnnotation, mutuallyExclusiveGroupStatus)
-	})
+	groupStatus, oneRequiredGroupStatus, mutuallyExclusiveGroupStatus := c.collectFlagGroupStatus()
 
 	if err := validateRequiredFlagGroups(groupStatus); err != nil {
 		return err
@@ -108,37 +93,41 @@ func (c *Command) ValidateFlagGroups() error {
 	return nil
 }
 
-func hasAllFlags(fs *flag.FlagSet, flagnames ...string) bool {
-	for _, fname := range flagnames {
-		f := fs.Lookup(fname)
-		if f == nil {
+func hasAllMatchingFlags(fs *flag.FlagSet, groupFlags []*flag.Flag) bool {
+	for _, gf := range groupFlags {
+		if fs.Lookup(gf.Name) != gf {
 			return false
 		}
 	}
 	return true
 }
 
-func processFlagForGroupAnnotation(flags *flag.FlagSet, pflag *flag.Flag, annotation string, groupStatus map[string]map[string]bool) {
-	groupInfo, found := pflag.Annotations[annotation]
-	if found {
-		for _, group := range groupInfo {
-			if groupStatus[group] == nil {
-				flagnames := strings.Split(group, " ")
-
-				// Only consider this flag group at all if all the flags are defined.
-				if !hasAllFlags(flags, flagnames...) {
-					continue
-				}
-
-				groupStatus[group] = make(map[string]bool, len(flagnames))
-				for _, name := range flagnames {
-					groupStatus[group][name] = false
-				}
-			}
-
-			groupStatus[group][pflag.Name] = pflag.Changed
+func processFlagGroups(flags *flag.FlagSet, groups []flagGroup, groupStatus map[string]map[string]bool) {
+	for _, g := range groups {
+		if !hasAllMatchingFlags(flags, g.flags) {
+			continue
+		}
+		if groupStatus[g.names] == nil {
+			groupStatus[g.names] = make(map[string]bool, len(g.flags))
+		}
+		for _, gf := range g.flags {
+			groupStatus[g.names][gf.Name] = gf.Changed
 		}
 	}
+}
+
+func (c *Command) collectFlagGroupStatus() (required, oneRequired, mutuallyExclusive map[string]map[string]bool) {
+	c.mergePersistentFlags()
+	flags := c.Flags()
+	required = map[string]map[string]bool{}
+	oneRequired = map[string]map[string]bool{}
+	mutuallyExclusive = map[string]map[string]bool{}
+	for cmd := c; cmd != nil; cmd = cmd.Parent() {
+		processFlagGroups(flags, cmd.requiredFlagGroups, required)
+		processFlagGroups(flags, cmd.oneRequiredFlagGroups, oneRequired)
+		processFlagGroups(flags, cmd.mutuallyExclusiveFlagGroups, mutuallyExclusive)
+	}
+	return required, oneRequired, mutuallyExclusive
 }
 
 func validateRequiredFlagGroups(data map[string]map[string]bool) error {
@@ -227,15 +216,7 @@ func (c *Command) enforceFlagGroupsForCompletion() {
 		return
 	}
 
-	flags := c.Flags()
-	groupStatus := map[string]map[string]bool{}
-	oneRequiredGroupStatus := map[string]map[string]bool{}
-	mutuallyExclusiveGroupStatus := map[string]map[string]bool{}
-	c.Flags().VisitAll(func(pflag *flag.Flag) {
-		processFlagForGroupAnnotation(flags, pflag, requiredAsGroupAnnotation, groupStatus)
-		processFlagForGroupAnnotation(flags, pflag, oneRequiredAnnotation, oneRequiredGroupStatus)
-		processFlagForGroupAnnotation(flags, pflag, mutuallyExclusiveAnnotation, mutuallyExclusiveGroupStatus)
-	})
+	groupStatus, oneRequiredGroupStatus, mutuallyExclusiveGroupStatus := c.collectFlagGroupStatus()
 
 	// If a flag that is part of a group is present, we make all the other flags
 	// of that group required so that the shell completion suggests them automatically
